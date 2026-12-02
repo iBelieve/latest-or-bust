@@ -58,7 +58,7 @@
     "fast-check": "4.11.0",
     "oxlint": "1.95.0",
     "prettier": "3.10.1",
-    "tsrs": "7.1.0-beta.tsrs5",
+    "tsrs": "7.1.0-beta.tsrs6",
     "typescript": "7.0.2"
   }
 }
