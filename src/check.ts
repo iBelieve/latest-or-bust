@@ -74,7 +74,7 @@ export interface Place {
   section?: Section;
 }
 
-export interface Outdated extends Place {
+interface Outdated extends Place {
   name: string;
   /** Its version spec there. */
   spec: string;
@@ -84,14 +84,14 @@ export interface Outdated extends Place {
   allow?: "minor";
 }
 
-export interface Exempted extends Place {
+interface Exempted extends Place {
   name: string;
   reason: string;
   /** "minor" if it was checked against the newest release on its major; undefined if it wasn't checked. */
   allow?: "minor";
 }
 
-export interface NotFound extends Place {
+interface NotFound extends Place {
   name: string;
   /** Its version spec there. */
   spec: string;
@@ -114,7 +114,7 @@ export interface CheckResult {
   notFound: NotFound[];
 }
 
-export interface CheckOptions {
+interface CheckOptions {
   /** The repository root. */
   root: string;
   /** The commit to compare the working tree with. */

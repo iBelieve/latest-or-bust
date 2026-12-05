@@ -20,7 +20,7 @@ export const MANIFEST_SECTIONS = [
 export type Section = (typeof MANIFEST_SECTIONS)[number];
 
 /** A package.json's version specs, by section. */
-export type ManifestSpecs = Record<Section, Specs>;
+type ManifestSpecs = Record<Section, Specs>;
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

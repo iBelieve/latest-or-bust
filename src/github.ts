@@ -11,7 +11,7 @@ import { isRecord } from "./manifests.ts";
 export type Environment = Readonly<Record<string, string | undefined>>;
 
 /** What a run compares with, said the way the output names it; or why there's nothing to check. */
-export type Detected = { base: string; label: string } | { skip: string };
+type Detected = { base: string; label: string } | { skip: string };
 
 /**
  * Dependency update bots. Their grouped minor-and-patch pull requests don't

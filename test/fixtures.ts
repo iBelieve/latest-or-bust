@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 const DAY = 24 * 60 * 60 * 1000;
 
 /** A package's releases, oldest first, as [version, days ago it was published]. */
-export type Releases = [version: string, daysAgo: number][];
+type Releases = [version: string, daysAgo: number][];
 
 export interface Registry {
   url: string;
