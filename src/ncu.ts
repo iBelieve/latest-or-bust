@@ -20,7 +20,7 @@ import type { Cooldown, PackageManager } from "./packageManager.ts";
 /** Dependency name to the version spec npm-check-updates would upgrade it to. */
 export type Upgrades = Map<string, string>;
 
-export interface Releases {
+interface Releases {
   /** The ones with a newer release (on their major, for target "minor"). */
   upgrades: Upgrades;
   /**
