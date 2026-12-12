@@ -54,9 +54,9 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
-    "fallow": "3.53.0",
+    "fallow": "3.54.0",
     "fast-check": "4.11.0",
-    "oxlint": "1.96.0",
+    "oxlint": "1.97.0",
     "prettier": "3.10.2",
     "tsrs": "7.1.0-beta.tsrs9",
     "typescript": "7.0.2"
