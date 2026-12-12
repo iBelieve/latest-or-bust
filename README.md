@@ -106,7 +106,8 @@ Outside GitHub Actions, it always compares with the base revision, or where `HEA
 - The package manager in the root `package.json`'s `packageManager` (`"pnpm@12.21.0"`, with or
   without Corepack's `+sha512.…` hash), against the newest release of its npm package (`pnpm`,
   `npm`, `bun`, or `@yarnpkg/cli-dist` for Yarn, as Corepack fetches it), with the same release-age
-  cooldown as the dependencies. A `packageManager` without a version, or with a URL, is skipped.
+  cooldown as the dependencies. A change to the hash alone doesn't count, and a `packageManager`
+  without a version, or with a URL, is skipped.
 - The Node.js version in `.node-version` and `.nvmrc` (see [Node.js](#nodejs)).
 
 A dependency counts as changed when its version spec changes at all, so a range whose floor isn't the
@@ -139,14 +140,16 @@ options there can't change what it checks.
 ### Node.js
 
 `.node-version` and `.nvmrc` (their first line that isn't blank or a `#` comment) are checked when
-a change adds one or changes the version in it. It must name the newest release of the newest LTS
+a change adds one or changes the version in it (one that's a symbolic link to the other is compared
+by what that says). It must name the newest release of the newest LTS
 line, or of a newer line (a Current release, before it becomes LTS), as far as it goes:
 
 - `26`, `v26` or `26.x` names the whole line, so it passes while 26 is the newest LTS line (or a
   Current one), and fails once a newer line is LTS, asking for that line (`26` → `28`).
 - `26.1` and `26.1.0` must be the newest minor version, or release, of their line (`26.1.0` →
   `26.2.0`). A version on a line older than the newest LTS asks for that line's newest release.
-- `node`, `latest`, `current`, `stable`, `lts/*` and `lts-latest` always pass, and `lts/<codename>`
+- `node`, `latest`, `current`, `stable`, `lts/*` and `lts-latest` always pass (without reading
+  Node.js's releases), and `lts/<codename>`
   passes for the newest LTS line's codename. Anything else, such as a range (`>=26`), is an error.
 
 Node.js's releases come from `https://nodejs.org/dist/index.json` (prereleases left out), or from

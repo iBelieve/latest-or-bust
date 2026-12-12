@@ -10,7 +10,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, posix } from "node:path";
 import { CONFIG_FILE, parseConfig, type Config } from "./config.ts";
-import { atRevision, inWorkingTree, packageDirectories } from "./git.ts";
+import { atRevision, inWorkingTree, packageDirectories, resolvedAtRevision } from "./git.ts";
 import {
   catalogSpecs,
   changedEntries,
@@ -125,9 +125,10 @@ export interface CheckResult {
   exempted: Exempted[];
   outdated: Outdated[];
   /**
-   * The added or changed dependencies npm-check-updates found no release of:
-   * not on the registry, or the registry unreachable or refusing the login.
-   * They fail the check, since there's no telling if they're the newest.
+   * The added or changed dependencies npm-check-updates found no release of
+   * (not on the registry, or the registry unreachable or refusing the
+   * login), and Node.js versions not among Node.js's releases. They fail
+   * the check, since there's no telling if they're the newest.
    */
   notFound: NotFound[];
 }
@@ -339,7 +340,13 @@ async function checkPackageManager(
   const previous = parsing(`package.json at ${base}`, () =>
     packageManagerField(atRevision(root, base, "package.json")),
   );
-  if (current === undefined || current.field === previous?.field) return;
+  // Corepack's hash isn't the version: a change to it alone changes nothing here.
+  if (
+    current === undefined ||
+    (current.name === previous?.name && current.version === previous.version)
+  ) {
+    return;
+  }
   const { field, name, version } = current;
   result.checked.set("package.json packageManager", [name]);
   const exemption = config.exempt.get(name);
@@ -387,6 +394,19 @@ function recordNode(
 }
 
 /**
+ * Whether a version file names the version it named at the base. A symbolic
+ * link (.nvmrc to .node-version, say) is compared by what the file it links
+ * to says, as it's read in the working tree, or in a checkout that writes
+ * links as files holding their target (Git for Windows' default), by that.
+ */
+function sameNodeSpec(root: string, base: string, file: string, spec: string): boolean {
+  return (
+    spec === nodeVersionSpec(atRevision(root, base, file)) ||
+    spec === nodeVersionSpec(resolvedAtRevision(root, base, file))
+  );
+}
+
+/**
  * Checks the Node.js version in .node-version and .nvmrc, each one the change
  * sets or changes, against Node.js's releases (read once, the first time
  * they're needed). latest-or-bust.json exempts it as "node".
@@ -400,11 +420,15 @@ async function checkNode(
   const exemption = config.exempt.get("node");
   for (const file of NODE_VERSION_FILES) {
     const spec = nodeVersionSpec(inWorkingTree(root, file));
-    if (spec === undefined || spec === nodeVersionSpec(atRevision(root, base, file))) continue;
-    const parsed = parsing(file, () => parseNodeSpec(spec));
+    if (spec === undefined || sameNodeSpec(root, base, file, spec)) continue;
     result.checked.set(file, ["node"]);
     if (exemption !== undefined) result.exempted.push({ file, name: "node", ...exemption });
+    // Exempt and not checked, it isn't read either: it may be what
+    // latest-or-bust doesn't understand (system, >=26).
     if (exemption !== undefined && exemption.allow === undefined) continue;
+    const parsed = parsing(file, () => parseNodeSpec(spec));
+    // An alias for the newest release always is: no need to read the releases.
+    if (parsed.kind === "newest") continue;
     const allow = exemption?.allow;
     recordNode(
       result,

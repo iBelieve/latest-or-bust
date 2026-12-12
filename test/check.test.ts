@@ -1,11 +1,12 @@
 // End to end through git and npm-check-updates, against a fake registry.
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { after, before, beforeEach, afterEach, describe, it } from "node:test";
 import { check, type CheckResult } from "../src/check.ts";
+import { resolvedAtRevision } from "../src/git.ts";
 import {
   createRepository,
   startNodeDist,
@@ -736,6 +737,9 @@ describe("check", () => {
       const base = repo.commit();
       repo.write({ "package.json": { packageManager: "pnpm@12.19.0", dependencies: {} } });
       assert.equal((await run(base)).checked.size, 0);
+      // Corepack's hash, added or changed, isn't the version.
+      pnpmManaging("pnpm@12.19.0+sha512.abc");
+      assert.equal((await run(base)).checked.size, 0);
       pnpmManaging();
       assert.equal((await run(base)).checked.size, 0);
       // Nor one without a version.
@@ -846,16 +850,61 @@ describe("check", () => {
       await assert.rejects(run(base), /^Error: Can't parse \.nvmrc$/);
     });
 
-    it("fails when it can't read Node.js's releases", async () => {
+    it("fails when it can't read Node.js's releases, but for an alias of the newest", async () => {
       npmProject({});
       const base = repo.commit();
       repo.write({ ".node-version": "26\n" });
       process.env["NODEJS_ORG_MIRROR"] = `${nodeDist.url}missing`;
       try {
         await assert.rejects(run(base), /Can't read Node\.js's releases/);
+        repo.write({ ".node-version": "lts/*\n" });
+        const result = await run(base);
+        assert.deepEqual(result.checked, new Map([[".node-version", ["node"]]]));
+        assert.deepEqual([result.outdated, result.notFound], [[], []]);
       } finally {
         process.env["NODEJS_ORG_MIRROR"] = nodeDist.url;
       }
+    });
+
+    it("doesn't read a version file latest-or-bust.json exempts without allow", async () => {
+      npmProject({});
+      const base = repo.commit();
+      repo.write({
+        ".nvmrc": "system\n",
+        "latest-or-bust.json": { exempt: { node: { reason: "The system's Node.js" } } },
+      });
+      const result = await run(base);
+      assert.deepEqual(result.checked, new Map([[".nvmrc", ["node"]]]));
+      assert.deepEqual([result.outdated, result.notFound], [[], []]);
+      assert.deepEqual(
+        result.exempted.map(({ file, name }) => `${file} ${name}`),
+        [".nvmrc node"],
+      );
+    });
+
+    it("compares a version file linked to another by what that one says", async () => {
+      npmProject({}, { ".node-version": "24\n" });
+      symlinkSync(".node-version", join(repo.root, ".nvmrc"));
+      // Linked out of the tree, it's no file at the base.
+      symlinkSync("../elsewhere", join(repo.root, "outside"));
+      const base = repo.commit();
+      repo.write({ "package.json": { dependencies: {} } });
+      assert.equal((await run(base)).checked.size, 0);
+      // Changed through the link, both name the new version.
+      repo.write({ ".node-version": "v26.1.0\n" });
+      assert.deepEqual(outdated(await run(base)), [
+        ".node-version node v26.1.0 → v26.2.0",
+        ".nvmrc node v26.1.0 → v26.2.0",
+      ]);
+      // A file that held what the link did is the same, whichever it is.
+      repo.write({ ".node-version": "24\n" });
+      rmSync(join(repo.root, ".nvmrc"));
+      repo.write({ ".nvmrc": "24\n" });
+      assert.equal((await run(base)).checked.size, 0);
+      repo.write({ ".nvmrc": ".node-version\n" });
+      assert.equal((await run(base)).checked.size, 0);
+      assert.equal(resolvedAtRevision(repo.root, base, "outside"), undefined);
+      assert.equal(resolvedAtRevision(repo.root, base, ".nvmrc"), "24\n");
     });
   });
 });
