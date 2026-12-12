@@ -8,7 +8,13 @@ import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { isRecord } from "../src/manifests.ts";
-import { createRepository, startRegistry, type Registry, type Repository } from "./fixtures.ts";
+import {
+  createRepository,
+  startNodeDist,
+  startRegistry,
+  type Registry,
+  type Repository,
+} from "./fixtures.ts";
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
@@ -39,7 +45,9 @@ function cli(cwd: string, args: string[], github: Record<string, string> = {}): 
 }
 
 let registry: Registry;
+let nodeDist: Registry;
 let repo: Repository;
+const savedMirror = process.env["NODEJS_ORG_MIRROR"];
 
 before(async () => {
   registry = await startRegistry({
@@ -53,10 +61,25 @@ before(async () => {
       ["1.1.0", 20],
       ["2.0.0", 10],
     ],
+    npm: [
+      ["11.0.0", 30],
+      ["11.1.0", 20],
+    ],
   });
+  // The command reads Node.js's releases from it.
+  nodeDist = await startNodeDist([
+    ["v24.12.0", "Krypton"],
+    ["v26.2.0", "Lithium"],
+  ]);
+  process.env["NODEJS_ORG_MIRROR"] = nodeDist.url;
 });
 
-after(() => registry.close());
+after(async () => {
+  await registry.close();
+  await nodeDist.close();
+  if (savedMirror === undefined) delete process.env["NODEJS_ORG_MIRROR"];
+  else process.env["NODEJS_ORG_MIRROR"] = savedMirror;
+});
 
 beforeEach(() => {
   repo = createRepository();
@@ -161,6 +184,19 @@ describe("latest-or-bust", () => {
     assert.match(
       run.stderr,
       /Not the newest release:\n {2}package\.json \(dependencies\) {2}foo {2}1\.0\.0 → 1\.1\.0\n\n/,
+    );
+  });
+
+  it("names the package manager's field, and lists Node.js's version file", async () => {
+    repo.write({ "package.json": {} });
+    repo.commit();
+    repo.write({ "package.json": { packageManager: "npm@11.0.0" }, ".node-version": "24\n" });
+    const run = await cli(repo.root, ["HEAD"]);
+    assert.equal(run.code, 1);
+    assert.match(run.stdout, /\npackage\.json packageManager: npm\n\.node-version: node\n/);
+    assert.match(
+      run.stderr,
+      /Not the newest release:\n {2}package\.json \(packageManager\) {2}npm {2}npm@11\.0\.0 → npm@11\.1\.0\n {2}\.node-version {2}node {2}24 → 26\n/,
     );
   });
 

@@ -1,14 +1,24 @@
 // End to end through git and npm-check-updates, against a fake registry.
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { after, before, beforeEach, afterEach, describe, it } from "node:test";
 import { check, type CheckResult } from "../src/check.ts";
-import { createRepository, startRegistry, type Registry, type Repository } from "./fixtures.ts";
+import { resolvedAtRevision } from "../src/git.ts";
+import {
+  createRepository,
+  startNodeDist,
+  startRegistry,
+  type Registry,
+  type Repository,
+} from "./fixtures.ts";
 
 let registry: Registry;
+// Node.js's releases, at NODEJS_ORG_MIRROR.
+let nodeDist: Registry;
+const savedMirror = process.env["NODEJS_ORG_MIRROR"];
 let repo: Repository;
 // pnpm's global config dir is XDG_CONFIG_HOME/pnpm, and Bun's global
 // bunfig.toml is XDG_CONFIG_HOME/.bunfig.toml: a throwaway one, so the
@@ -39,11 +49,37 @@ before(async () => {
       ["1.0.0", 30],
       ["1.1.0", 0.1],
     ],
+    // The package managers', each newest younger than the cooldowns.
+    pnpm: [
+      ["12.19.0", 30],
+      ["12.20.0", 10],
+      ["12.21.0", 0.1],
+    ],
+    "@yarnpkg/cli-dist": [
+      ["4.11.0", 30],
+      ["4.12.0", 10],
+      ["4.13.0", 0.1],
+    ],
+    yarn: [
+      ["1.22.21", 30],
+      ["1.22.22", 10],
+    ],
   });
+  nodeDist = await startNodeDist([
+    ["v24.11.1", "Krypton"],
+    ["v24.12.0", "Krypton"],
+    ["v26.1.0", "Lithium"],
+    ["v26.2.0", "Lithium"],
+    ["v27.0.0"],
+  ]);
+  process.env["NODEJS_ORG_MIRROR"] = nodeDist.url;
 });
 
 after(async () => {
   await registry.close();
+  await nodeDist.close();
+  if (savedMirror === undefined) delete process.env["NODEJS_ORG_MIRROR"];
+  else process.env["NODEJS_ORG_MIRROR"] = savedMirror;
   rmSync(configHome, { recursive: true, force: true });
   if (savedConfigHome === undefined) delete process.env["XDG_CONFIG_HOME"];
   else process.env["XDG_CONFIG_HOME"] = savedConfigHome;
@@ -146,6 +182,13 @@ async function addFoo(version: string, workspace = ""): Promise<string[]> {
   pnpmOn(version, workspace, { foo: "1.2.0" });
   return outdated(await run(base));
 }
+
+/** A pnpm project whose packageManager is `field` (none if undefined), with `files` besides. */
+const pnpmManaging = (field?: string, files: Record<string, string | object> = {}): void =>
+  pnpmProject("", {
+    "package.json": field === undefined ? {} : { packageManager: field },
+    ...files,
+  });
 
 describe("check", () => {
   it("passes, without asking the registry, when no dependency changed", async () => {
@@ -430,7 +473,10 @@ describe("check", () => {
       mkdirSync(join(configHome, "pnpm"), { recursive: true });
       writeFileSync(join(configHome, "pnpm", "config.yaml"), `registry: ${registry.url}\n`);
       try {
-        repo.write({ "pnpm-lock.yaml": "lockfileVersion: '9.0'\n", "package.json": {} });
+        repo.write({
+          "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+          "package.json": { packageManager: "pnpm@11.0.0" },
+        });
         const base = repo.commit();
         // No .npmrc: the registry comes from the global config. Only the fake
         // registry has a foo 1.2.0, and the cooldown keeps 1.3.0 out.
@@ -670,5 +716,208 @@ describe("check", () => {
     const base = repo.commit();
     repo.write({ "package.json": "{" });
     await assert.rejects(run(base), /Can't parse .*package\.json/);
+  });
+
+  describe("the package manager", () => {
+    it("checks packageManager when the change sets or changes it, with the cooldown", async () => {
+      pnpmManaging();
+      const base = repo.commit();
+      pnpmManaging("pnpm@12.19.0");
+      const result = await run(base);
+      assert.deepEqual(result.checked, new Map([["package.json packageManager", ["pnpm"]]]));
+      assert.deepEqual(outdated(result), ["package.json pnpm pnpm@12.19.0 → pnpm@12.20.0"]);
+      assert.equal(result.outdated[0]?.field, "packageManager");
+      assert.deepEqual(result.exempted, []);
+      assert.deepEqual(result.notFound, []);
+      // 12.21.0 is younger than the cooldown, and the hash doesn't matter.
+      pnpmManaging("pnpm@12.20.0+sha512.abc");
+      assert.deepEqual(outdated(await run(base)), []);
+    });
+
+    it("leaves packageManager alone when the change doesn't change it, or takes it out", async () => {
+      pnpmManaging("pnpm@12.19.0");
+      const base = repo.commit();
+      repo.write({ "package.json": { packageManager: "pnpm@12.19.0", dependencies: {} } });
+      assert.equal((await run(base)).checked.size, 0);
+      // Corepack's hash, added or changed, isn't the version.
+      pnpmManaging("pnpm@12.19.0+sha512.abc");
+      assert.equal((await run(base)).checked.size, 0);
+      pnpmManaging();
+      assert.equal((await run(base)).checked.size, 0);
+      // Nor one without a version.
+      pnpmManaging("pnpm");
+      assert.equal((await run(base)).checked.size, 0);
+    });
+
+    it("checks a switch to another package manager at the same version", async () => {
+      pnpmManaging("yarn@12.19.0");
+      const base = repo.commit();
+      pnpmManaging("pnpm@12.19.0");
+      assert.deepEqual(outdated(await run(base)), [
+        "package.json pnpm pnpm@12.19.0 → pnpm@12.20.0",
+      ]);
+    });
+
+    it("asks Yarn 1 for the newest Yarn, or with allow minor, the newest Yarn 1", async () => {
+      yarnProject("", { "package.json": { name: "root" } });
+      const base = repo.commit();
+      repo.write({ "package.json": { name: "root", packageManager: "yarn@1.22.21" } });
+      assert.deepEqual(outdated(await run(base)), ["package.json yarn yarn@1.22.21 → yarn@4.12.0"]);
+      repo.write({
+        "latest-or-bust.json": { exempt: { yarn: { reason: "Yarn 1", allow: "minor" } } },
+      });
+      const result = await run(base);
+      assert.deepEqual(outdated(result), ["package.json yarn yarn@1.22.21 → yarn@1.22.22"]);
+      assert.equal(result.outdated[0]?.allow, "minor");
+      assert.deepEqual(
+        result.exempted.map(({ name, field }) => `${name} ${String(field)}`),
+        ["yarn packageManager"],
+      );
+    });
+
+    it("skips a package manager latest-or-bust.json exempts", async () => {
+      pnpmManaging();
+      const base = repo.commit();
+      pnpmManaging("pnpm@12.19.0", {
+        "latest-or-bust.json": { exempt: { pnpm: { reason: "Held back" } } },
+      });
+      const result = await run(base);
+      assert.deepEqual(result.checked, new Map([["package.json packageManager", ["pnpm"]]]));
+      assert.deepEqual(result.outdated, []);
+      assert.equal(result.exempted.length, 1);
+    });
+
+    it("fails on a package manager it finds no release of", async () => {
+      bunProject({ name: "root" });
+      const base = repo.commit();
+      repo.write({ "package.json": { name: "root", packageManager: "bun@1.3.0" } });
+      const result = await run(base);
+      assert.deepEqual(
+        result.notFound.map(
+          ({ file, field, name, spec }) => `${file} ${String(field)} ${name} ${spec}`,
+        ),
+        ["package.json packageManager bun bun@1.3.0"],
+      );
+    });
+  });
+
+  describe("Node.js", () => {
+    it("checks .node-version and .nvmrc when the change sets or changes them", async () => {
+      npmProject({});
+      const base = repo.commit();
+      repo.write({ ".node-version": "24\n", ".nvmrc": "lts/*\n" });
+      const result = await run(base);
+      assert.deepEqual(
+        result.checked,
+        new Map([
+          [".node-version", ["node"]],
+          [".nvmrc", ["node"]],
+        ]),
+      );
+      assert.deepEqual(outdated(result), [".node-version node 24 → 26"]);
+      assert.deepEqual(result.exempted, []);
+      assert.deepEqual(result.notFound, []);
+      repo.write({ ".node-version": "v26.1.0\n" });
+      assert.deepEqual(outdated(await run(base)), [".node-version node v26.1.0 → v26.2.0"]);
+      repo.write({ ".node-version": "27\n" });
+      assert.deepEqual(outdated(await run(base)), []);
+    });
+
+    it("leaves alone a version file the change doesn't change, or takes out", async () => {
+      npmProject({}, { ".node-version": "22\n" });
+      const base = repo.commit();
+      repo.write({ ".node-version": "# Node.js\n22 # for now\n" });
+      assert.equal((await run(base)).checked.size, 0);
+      rmSync(join(repo.root, ".node-version"));
+      assert.equal((await run(base)).checked.size, 0);
+    });
+
+    it('wants the newest on its line with "allow": "minor", and skips it without', async () => {
+      npmProject({});
+      const base = repo.commit();
+      repo.write({
+        ".node-version": "24.11.1\n",
+        "latest-or-bust.json": { exempt: { node: { reason: "Node 24", allow: "minor" } } },
+      });
+      const result = await run(base);
+      assert.deepEqual(outdated(result), [".node-version node 24.11.1 → 24.12.0"]);
+      assert.equal(result.outdated[0]?.allow, "minor");
+      repo.write({ "latest-or-bust.json": { exempt: { node: { reason: "Node 24" } } } });
+      const skipped = await run(base);
+      assert.deepEqual(skipped.outdated, []);
+      assert.deepEqual(
+        skipped.exempted.map(({ file, name }) => `${file} ${name}`),
+        [".node-version node"],
+      );
+    });
+
+    it("fails on a version Node.js hasn't released, or one it doesn't understand", async () => {
+      npmProject({});
+      const base = repo.commit();
+      repo.write({ ".nvmrc": "30\n" });
+      assert.deepEqual(
+        (await run(base)).notFound.map(({ file, name, spec }) => `${file} ${name} ${spec}`),
+        [".nvmrc node 30"],
+      );
+      repo.write({ ".nvmrc": ">=26\n" });
+      await assert.rejects(run(base), /^Error: Can't parse \.nvmrc$/);
+    });
+
+    it("fails when it can't read Node.js's releases, but for an alias of the newest", async () => {
+      npmProject({});
+      const base = repo.commit();
+      repo.write({ ".node-version": "26\n" });
+      process.env["NODEJS_ORG_MIRROR"] = `${nodeDist.url}missing`;
+      try {
+        await assert.rejects(run(base), /Can't read Node\.js's releases/);
+        repo.write({ ".node-version": "lts/*\n" });
+        const result = await run(base);
+        assert.deepEqual(result.checked, new Map([[".node-version", ["node"]]]));
+        assert.deepEqual([result.outdated, result.notFound], [[], []]);
+      } finally {
+        process.env["NODEJS_ORG_MIRROR"] = nodeDist.url;
+      }
+    });
+
+    it("doesn't read a version file latest-or-bust.json exempts without allow", async () => {
+      npmProject({});
+      const base = repo.commit();
+      repo.write({
+        ".nvmrc": "system\n",
+        "latest-or-bust.json": { exempt: { node: { reason: "The system's Node.js" } } },
+      });
+      const result = await run(base);
+      assert.deepEqual(result.checked, new Map([[".nvmrc", ["node"]]]));
+      assert.deepEqual([result.outdated, result.notFound], [[], []]);
+      assert.deepEqual(
+        result.exempted.map(({ file, name }) => `${file} ${name}`),
+        [".nvmrc node"],
+      );
+    });
+
+    it("compares a version file linked to another by what that one says", async () => {
+      npmProject({}, { ".node-version": "24\n" });
+      symlinkSync(".node-version", join(repo.root, ".nvmrc"));
+      // Linked out of the tree, it's no file at the base.
+      symlinkSync("../elsewhere", join(repo.root, "outside"));
+      const base = repo.commit();
+      repo.write({ "package.json": { dependencies: {} } });
+      assert.equal((await run(base)).checked.size, 0);
+      // Changed through the link, both name the new version.
+      repo.write({ ".node-version": "v26.1.0\n" });
+      assert.deepEqual(outdated(await run(base)), [
+        ".node-version node v26.1.0 → v26.2.0",
+        ".nvmrc node v26.1.0 → v26.2.0",
+      ]);
+      // A file that held what the link did is the same, whichever it is.
+      repo.write({ ".node-version": "24\n" });
+      rmSync(join(repo.root, ".nvmrc"));
+      repo.write({ ".nvmrc": "24\n" });
+      assert.equal((await run(base)).checked.size, 0);
+      repo.write({ ".nvmrc": ".node-version\n" });
+      assert.equal((await run(base)).checked.size, 0);
+      assert.equal(resolvedAtRevision(repo.root, base, "outside"), undefined);
+      assert.equal(resolvedAtRevision(repo.root, base, ".nvmrc"), "24\n");
+    });
   });
 });

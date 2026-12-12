@@ -3,7 +3,7 @@
 
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -32,6 +32,17 @@ function packument(name: string, releases: Releases): object {
   return { name, "dist-tags": latest === undefined ? {} : { latest }, versions, time };
 }
 
+/** Starts `server` on a free local port. */
+async function listen(server: Server): Promise<Registry> {
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("No port to listen on");
+  return {
+    url: `http://127.0.0.1:${address.port}/`,
+    close: () => new Promise((resolve, reject) => server.close((e) => (e ? reject(e) : resolve()))),
+  };
+}
+
 /** Serves each package's packument at /<name>, and 404s anything else. */
 export async function startRegistry(packages: Record<string, Releases>): Promise<Registry> {
   const server = createServer((request, response) => {
@@ -45,14 +56,29 @@ export async function startRegistry(packages: Record<string, Releases>): Promise
     response.writeHead(200, { "content-type": "application/json" });
     response.end(JSON.stringify(packument(name, releases)));
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string") throw new Error("No port to listen on");
-  const { port } = address;
-  return {
-    url: `http://127.0.0.1:${port}/`,
-    close: () => new Promise((resolve, reject) => server.close((e) => (e ? reject(e) : resolve()))),
-  };
+  return listen(server);
+}
+
+/** A Node.js release in a fake index.json: its version, and its LTS codename if it has one. */
+type NodeRelease = [version: string, lts?: string];
+
+/**
+ * Serves Node.js's index.json (at /index.json, as nodejs.org/dist does, for
+ * NODEJS_ORG_MIRROR) with `releases`; `index` replaces it, for one that's
+ * broken. Anything else is a 404.
+ */
+export async function startNodeDist(
+  releases: NodeRelease[],
+  index: string = JSON.stringify(
+    releases.map(([version, lts]) => ({ version, date: "2026-01-01", lts: lts ?? false })),
+  ),
+): Promise<Registry> {
+  const server = createServer((request, response) => {
+    const found = request.url === "/index.json";
+    response.writeHead(found ? 200 : 404, { "content-type": "application/json" });
+    response.end(found ? index : "{}");
+  });
+  return listen(server);
 }
 
 export interface Repository {

@@ -1,14 +1,16 @@
 // Checks that every dependency a change adds, or changes the version of, is
 // the newest release: in the root package.json, each workspace package's, and
 // the catalogs (pnpm-workspace.yaml's, .yarnrc.yml's and Bun's in the root
-// package.json). Dependencies the change leaves alone aren't checked: keeping
-// those current is a job for Dependabot or Renovate.
+// package.json). So are the package manager in the root package.json's
+// packageManager and the Node.js version in .node-version and .nvmrc, when
+// the change sets or changes them. What the change leaves alone isn't
+// checked: keeping that current is a job for Dependabot or Renovate.
 
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, posix } from "node:path";
 import { CONFIG_FILE, parseConfig, type Config } from "./config.ts";
-import { atRevision, inWorkingTree, packageDirectories } from "./git.ts";
+import { atRevision, inWorkingTree, packageDirectories, resolvedAtRevision } from "./git.ts";
 import {
   catalogSpecs,
   changedEntries,
@@ -23,10 +25,21 @@ import {
 } from "./manifests.ts";
 import { newerReleases, type NcuOptions, type NcuQuery, type Upgrades } from "./ncu.ts";
 import {
+  fetchNodeReleases,
+  judgeNode,
+  NODE_VERSION_FILES,
+  nodeVersionSpec,
+  parseNodeSpec,
+  type NodeRelease,
+  type NodeVerdict,
+} from "./node.ts";
+import {
   bunCooldown,
   configuresInstall,
   detectPackageManager,
   MARKER_FILES,
+  packageManagerField,
+  packageManagerPackage,
   yarnCooldown,
   type Cooldown,
 } from "./packageManager.ts";
@@ -72,6 +85,8 @@ export interface Place {
    * section of the file; undefined otherwise.
    */
   section?: Section;
+  /** "packageManager" for the package manager in package.json's packageManager field. */
+  field?: "packageManager";
 }
 
 interface Outdated extends Place {
@@ -100,16 +115,20 @@ interface NotFound extends Place {
 export interface CheckResult {
   /**
    * Each file with added or changed dependencies, with their names (exempt
-   * ones too); "package.json catalogs" for the root package.json's catalogs.
+   * ones too); "package.json catalogs" for the root package.json's catalogs,
+   * "package.json packageManager" for its package manager (named pnpm,
+   * yarn…), and .node-version or .nvmrc for the Node.js version in it
+   * (named node).
    */
   checked: Map<string, string[]>;
   /** The added or changed dependencies latest-or-bust.json exempts. */
   exempted: Exempted[];
   outdated: Outdated[];
   /**
-   * The added or changed dependencies npm-check-updates found no release of:
-   * not on the registry, or the registry unreachable or refusing the login.
-   * They fail the check, since there's no telling if they're the newest.
+   * The added or changed dependencies npm-check-updates found no release of
+   * (not on the registry, or the registry unreachable or refusing the
+   * login), and Node.js versions not among Node.js's releases. They fail
+   * the check, since there's no telling if they're the newest.
    */
   notFound: NotFound[];
 }
@@ -301,6 +320,126 @@ async function checkCatalogs(
   }
 }
 
+const PACKAGE_MANAGER: Place = { file: "package.json", field: "packageManager" };
+
+/**
+ * Checks the package manager in the root package.json's packageManager, if
+ * the change sets or changes it, against the newest release of its npm
+ * package, with the cooldown as for dependencies. latest-or-bust.json
+ * exempts it by its name (pnpm, yarn).
+ */
+async function checkPackageManager(
+  ncu: Ncu,
+  config: Config,
+  result: CheckResult,
+  { root, base }: CheckOptions,
+): Promise<void> {
+  const current = parsing("package.json", () =>
+    packageManagerField(inWorkingTree(root, "package.json")),
+  );
+  const previous = parsing(`package.json at ${base}`, () =>
+    packageManagerField(atRevision(root, base, "package.json")),
+  );
+  // Corepack's hash isn't the version: a change to it alone changes nothing here.
+  if (
+    current === undefined ||
+    (current.name === previous?.name && current.version === previous.version)
+  ) {
+    return;
+  }
+  const { field, name, version } = current;
+  result.checked.set("package.json packageManager", [name]);
+  const exemption = config.exempt.get(name);
+  if (exemption !== undefined) result.exempted.push({ ...PACKAGE_MANAGER, name, ...exemption });
+  if (exemption !== undefined && exemption.allow === undefined) return;
+  const target = exemption?.allow === "minor" ? "minor" : "latest";
+  const pkg = packageManagerPackage(current, target);
+  const dependencies = new Map([[pkg, version]]);
+  const found = await newerReleases(await ncu(), {
+    dependencies,
+    dep: "prod",
+    names: [pkg],
+    target,
+  });
+  const latest = found.upgrades.get(pkg);
+  if (latest !== undefined) {
+    result.outdated.push({
+      ...PACKAGE_MANAGER,
+      name,
+      spec: field,
+      latest: `${name}@${latest}`,
+      ...(target === "minor" ? { allow: target } : {}),
+    });
+  }
+  if (found.notFound.length > 0) result.notFound.push({ ...PACKAGE_MANAGER, name, spec: field });
+}
+
+/** Records what Node.js's releases say of a version file's spec. */
+function recordNode(
+  result: CheckResult,
+  file: string,
+  spec: string,
+  verdict: NodeVerdict,
+  allow?: "minor",
+): void {
+  const entry = { file, name: "node", spec };
+  if ("notFound" in verdict) result.notFound.push(entry);
+  if ("latest" in verdict) {
+    result.outdated.push({
+      ...entry,
+      latest: verdict.latest,
+      ...(allow === undefined ? {} : { allow }),
+    });
+  }
+}
+
+/**
+ * Whether a version file names the version it named at the base. A symbolic
+ * link (.nvmrc to .node-version, say) is compared by what the file it links
+ * to says, as it's read in the working tree, or in a checkout that writes
+ * links as files holding their target (Git for Windows' default), by that.
+ */
+function sameNodeSpec(root: string, base: string, file: string, spec: string): boolean {
+  return (
+    spec === nodeVersionSpec(atRevision(root, base, file)) ||
+    spec === nodeVersionSpec(resolvedAtRevision(root, base, file))
+  );
+}
+
+/**
+ * Checks the Node.js version in .node-version and .nvmrc, each one the change
+ * sets or changes, against Node.js's releases (read once, the first time
+ * they're needed). latest-or-bust.json exempts it as "node".
+ */
+async function checkNode(
+  config: Config,
+  result: CheckResult,
+  { root, base }: CheckOptions,
+): Promise<void> {
+  let releases: Promise<NodeRelease[]> | undefined;
+  const exemption = config.exempt.get("node");
+  for (const file of NODE_VERSION_FILES) {
+    const spec = nodeVersionSpec(inWorkingTree(root, file));
+    if (spec === undefined || sameNodeSpec(root, base, file, spec)) continue;
+    result.checked.set(file, ["node"]);
+    if (exemption !== undefined) result.exempted.push({ file, name: "node", ...exemption });
+    // Exempt and not checked, it isn't read either: it may be what
+    // latest-or-bust doesn't understand (system, >=26).
+    if (exemption !== undefined && exemption.allow === undefined) continue;
+    const parsed = parsing(file, () => parseNodeSpec(spec));
+    // An alias for the newest release always is: no need to read the releases.
+    if (parsed.kind === "newest") continue;
+    const allow = exemption?.allow;
+    recordNode(
+      result,
+      file,
+      spec,
+      judgeNode(parsed, await (releases ??= fetchNodeReleases()), allow),
+      allow,
+    );
+  }
+}
+
 export async function check(options: CheckOptions): Promise<CheckResult> {
   const { root, base } = options;
   const result: CheckResult = { checked: new Map(), exempted: [], outdated: [], notFound: [] };
@@ -359,6 +498,8 @@ export async function check(options: CheckOptions): Promise<CheckResult> {
     for (const dir of dirs)
       await checkManifest(ncu, config, result, options, posix.join(dir, "package.json"));
     await checkCatalogs(ncu, config, result, options);
+    await checkPackageManager(ncu, config, result, options);
+    await checkNode(config, result, options);
   } finally {
     if (pnpmConfigHome !== undefined) rmSync(pnpmConfigHome, { recursive: true, force: true });
   }

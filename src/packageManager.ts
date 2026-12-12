@@ -157,3 +157,41 @@ export function yarnCooldown(...yarnrcs: (string | undefined)[]): Cooldown | und
   }
   return undefined;
 }
+
+/** package.json's packageManager, when it names a package manager latest-or-bust knows at a version. */
+interface PackageManagerField {
+  /** The whole field, "pnpm@12.0.0+sha512.…". */
+  field: string;
+  name: PackageManager;
+  /** The version, without Corepack's "+<hash>". */
+  version: string;
+}
+
+/**
+ * The root package.json's `packageManager`, if it names npm, pnpm, Yarn or
+ * Bun at a version (as Corepack reads it, "pnpm@12.0.0", maybe with
+ * "+sha512.<hash>"); undefined for anything else, such as a URL.
+ */
+export function packageManagerField(
+  rootManifest: string | undefined,
+): PackageManagerField | undefined {
+  const field = parseManifest(rootManifest)["packageManager"];
+  if (typeof field !== "string") return undefined;
+  const match = /^([a-z]+)@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\+.*)?$/.exec(field);
+  const [, name = "", version = ""] = match ?? [];
+  return isPackageManager(name) ? { field, name, version } : undefined;
+}
+
+/**
+ * The npm package a package manager's releases are published as, as
+ * Corepack fetches them: Yarn 2 and later's are @yarnpkg/cli-dist, Yarn 1's
+ * yarn. A Yarn 1 project is asked about the newest Yarn, unless `target` is
+ * "minor", the newest Yarn 1.
+ */
+export function packageManagerPackage(
+  { name, version }: PackageManagerField,
+  target: "latest" | "minor",
+): string {
+  if (name !== "yarn") return name;
+  return target === "minor" && version.startsWith("1.") ? "yarn" : "@yarnpkg/cli-dist";
+}

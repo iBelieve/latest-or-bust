@@ -92,6 +92,30 @@ export function atRevision(root: string, commit: string, path: string): string |
   return git(root, ["show", `${commit}:${path}`]);
 }
 
+/** The most symbolic links followed in a row, as Linux follows them. */
+const MAX_LINKS = 40;
+
+/**
+ * A file's contents at `commit`, following symbolic links within the tree as
+ * reading the working tree follows them (.nvmrc linked to .node-version,
+ * say); undefined if there's no such file, or a link leads out of the tree
+ * or round in a loop.
+ */
+export function resolvedAtRevision(root: string, commit: string, path: string): string | undefined {
+  let target = path;
+  for (let links = 0; links <= MAX_LINKS; links++) {
+    // "<mode> blob <object>\t<path>", or nothing if there's no such file.
+    const entry = tryGit(root, ["ls-tree", commit, "--", target]) ?? "";
+    const [, mode, object] = /^(\d+) blob ([0-9a-f]+)\t/.exec(entry) ?? [];
+    if (mode === undefined || object === undefined) return undefined;
+    const contents = git(root, ["cat-file", "blob", object]);
+    if (mode !== "120000") return contents;
+    target = posix.join(posix.dirname(target), contents);
+    if (posix.isAbsolute(contents) || target === ".." || target.startsWith("../")) return undefined;
+  }
+  return undefined;
+}
+
 /** A file's contents in the working tree, or undefined if it doesn't exist. */
 export function inWorkingTree(root: string, path: string): string | undefined {
   const file = join(root, path);

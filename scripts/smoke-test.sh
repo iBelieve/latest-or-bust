@@ -2,7 +2,9 @@
 # Installs latest-or-bust as npm would publish it, into a throwaway directory
 # with npm, and runs the installed command on a throwaway repository against
 # the real registry: once with a dependency at its newest release, which must
-# pass, and once with an old one, which must fail. That catches what the tests
+# pass, and once with an old one, which must fail; then the same for the
+# package manager in packageManager and Node.js in .node-version, against the
+# registry and nodejs.org. That catches what the tests
 # can't, since they run src/ in place: a file left out of the package, a
 # runtime dependency listed under devDependencies, or ncurc.mjs not found
 # from node_modules.
@@ -34,7 +36,7 @@ commit() {
   git -c user.name=smoke -c user.email=smoke@example.com -c commit.gpgsign=false commit -qm "$1"
 }
 manifest() {
-  printf '{ "name": "smoke", "private": true, "dependencies": { %s } }\n' "$1" >package.json
+  printf '{ "name": "smoke", "private": true, %s"dependencies": { %s } }\n' "${2:-}" "$1" >package.json
 }
 
 manifest ""
@@ -58,4 +60,26 @@ if ! grep -qF 'yaml  ^1.0.0 → ' <<<"$output"; then
   echo "::error::latest-or-bust failed on yaml ^1.0.0, but didn't report it as behind the newest release"
   exit 1
 fi
-echo "The installed package passes the newest release and fails an old one."
+
+# Against the same base, with no dependencies.
+npm="$(npm view npm version)"
+manifest "" "\"packageManager\": \"npm@$npm\", "
+echo "lts/*" >.node-version
+if ! "$cli" HEAD; then
+  echo "::error::latest-or-bust failed on npm@$npm, the newest release, and Node.js lts/*"
+  exit 1
+fi
+
+manifest "" '"packageManager": "npm@9.0.0", '
+echo "18" >.node-version
+if output="$("$cli" HEAD 2>&1)"; then
+  echo "$output"
+  echo "::error::latest-or-bust passed npm@9.0.0 and Node.js 18, which aren't the newest releases"
+  exit 1
+fi
+echo "$output"
+if ! grep -qF 'npm  npm@9.0.0 → npm@' <<<"$output" || ! grep -qF 'node  18 → ' <<<"$output"; then
+  echo "::error::latest-or-bust failed on npm@9.0.0 and Node.js 18, but didn't report both as behind the newest release"
+  exit 1
+fi
+echo "The installed package passes the newest releases and fails old ones."

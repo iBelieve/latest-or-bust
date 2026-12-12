@@ -5,6 +5,15 @@ it's below 1.0, a minor version may change behaviour.
 
 ## Unreleased
 
+- Checks the package manager and Node.js too. When a change sets or changes the root
+  `package.json`'s `packageManager`, it must name the newest release of that package manager (Yarn's
+  from `@yarnpkg/cli-dist`, as Corepack fetches it), after the same cooldown as the dependencies.
+  When a change adds or changes `.node-version` or `.nvmrc`, it must name the newest release of the
+  newest LTS line or a newer line, as far as it goes: `26` passes while 26 is the newest LTS line,
+  `26.1.0` must be the newest 26.x. Node.js's releases come from nodejs.org, or
+  `NODEJS_ORG_MIRROR`. Exempt them in `latest-or-bust.json` as `"pnpm"` (or `"npm"`, `"yarn"`,
+  `"bun"`) and `"node"`.
+
 - `promotions` in `latest-or-bust.json` lists the branches you release by merging into another,
   such as `[{ "from": "develop", "into": "master" }]`. On GitHub Actions, a pull request between
   them passes without a check, like a push: its dependencies were checked on their way into
