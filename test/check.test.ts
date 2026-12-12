@@ -727,6 +727,8 @@ describe("check", () => {
       assert.deepEqual(result.checked, new Map([["package.json packageManager", ["pnpm"]]]));
       assert.deepEqual(outdated(result), ["package.json pnpm pnpm@12.19.0 → pnpm@12.20.0"]);
       assert.equal(result.outdated[0]?.field, "packageManager");
+      assert.deepEqual(result.exempted, []);
+      assert.deepEqual(result.notFound, []);
       // 12.21.0 is younger than the cooldown, and the hash doesn't matter.
       pnpmManaging("pnpm@12.20.0+sha512.abc");
       assert.deepEqual(outdated(await run(base)), []);
@@ -745,6 +747,15 @@ describe("check", () => {
       // Nor one without a version.
       pnpmManaging("pnpm");
       assert.equal((await run(base)).checked.size, 0);
+    });
+
+    it("checks a switch to another package manager at the same version", async () => {
+      pnpmManaging("yarn@12.19.0");
+      const base = repo.commit();
+      pnpmManaging("pnpm@12.19.0");
+      assert.deepEqual(outdated(await run(base)), [
+        "package.json pnpm pnpm@12.19.0 → pnpm@12.20.0",
+      ]);
     });
 
     it("asks Yarn 1 for the newest Yarn, or with allow minor, the newest Yarn 1", async () => {
@@ -804,6 +815,8 @@ describe("check", () => {
         ]),
       );
       assert.deepEqual(outdated(result), [".node-version node 24 → 26"]);
+      assert.deepEqual(result.exempted, []);
+      assert.deepEqual(result.notFound, []);
       repo.write({ ".node-version": "v26.1.0\n" });
       assert.deepEqual(outdated(await run(base)), [".node-version node v26.1.0 → v26.2.0"]);
       repo.write({ ".node-version": "27\n" });
