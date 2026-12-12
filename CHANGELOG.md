@@ -5,6 +5,11 @@ it's below 1.0, a minor version may change behaviour.
 
 ## Unreleased
 
+## 0.3.0
+
+Checks the package manager and Node.js versions too, and can pass pull requests that promote one
+branch into another.
+
 - Checks the package manager and Node.js too. When a change sets or changes the root
   `package.json`'s `packageManager`, it must name the newest release of that package manager (Yarn's
   from `@yarnpkg/cli-dist`, as Corepack fetches it), after the same cooldown as the dependencies.
