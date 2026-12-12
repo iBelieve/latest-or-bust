@@ -8,7 +8,7 @@
   "properties": {
     "$schema": { "type": "string" },
     "exempt": {
-      "description": "Package name to why it's held back.",
+      "description": "Package name to why it's held back: a dependency, the package manager in packageManager (pnpm, npm, yarn, bun) or Node.js in .node-version and .nvmrc (node).",
       "type": "object",
       "additionalProperties": {
         "type": "object",

@@ -19,6 +19,12 @@ package.json, every workspace package's, and the catalogs in
 pnpm-workspace.yaml, .yarnrc.yml or (Bun's) package.json. Works with npm,
 pnpm, Yarn and Bun.
 
+Checks the package manager too, if the working tree sets or changes the
+root package.json's packageManager, and Node.js, if it sets or changes
+.node-version or .nvmrc: that must name the newest release of the newest LTS
+line or a newer one ("26" names any 26.x). Exempt them as "pnpm" (or npm,
+yarn, bun) and "node".
+
 The base defaults to where HEAD branched from origin's default branch. On
 GitHub Actions, it's the pull request's base on a pull_request run, and any
 other run (a push, say) has nothing to check and passes, as do pull requests
@@ -48,9 +54,10 @@ function version(): string {
 }
 
 /** A file, with the named catalog or the package.json section when there is one. */
-function where({ file, catalog, section }: Place): string {
+function where({ file, catalog, section, field }: Place): string {
   if (catalog !== undefined) return `${file} (catalog ${catalog})`;
-  return section === undefined ? file : `${file} (${section})`;
+  const part = section ?? field;
+  return part === undefined ? file : `${file} (${part})`;
 }
 
 /** Lists what was checked, and the exemptions that applied. */
@@ -69,7 +76,7 @@ function reportChecked(result: CheckResult): void {
 function reportNotFound(result: CheckResult): void {
   if (result.notFound.length === 0) return;
   console.error(
-    "\nNo release found (not on the registry, or the registry unreachable or refusing the login):",
+    "\nNo release found (not on the registry or among Node.js's releases, or the registry unreachable or refusing the login):",
   );
   for (const notFound of result.notFound) {
     console.error(`  ${where(notFound)}  ${notFound.name}  ${notFound.spec}`);

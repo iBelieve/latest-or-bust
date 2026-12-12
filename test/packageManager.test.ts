@@ -5,6 +5,8 @@ import {
   configuresInstall,
   detectPackageManager,
   MARKER_FILES,
+  packageManagerField,
+  packageManagerPackage,
   yarnCooldown,
 } from "../src/packageManager.ts";
 
@@ -144,5 +146,53 @@ describe("yarnCooldown", () => {
     assert.equal(yarnCooldown("npmMinimalAgeGate: 0\n"), undefined);
     assert.equal(yarnCooldown("npmMinimalAgeGate: 1w\n"), undefined);
     assert.equal(yarnCooldown("npmMinimalAgeGate: .inf\n"), undefined);
+  });
+});
+
+/** packageManagerField of a package.json. */
+const field = (manifest: object) => packageManagerField(JSON.stringify(manifest));
+
+/** packageManagerPackage for a packageManager field. */
+const pkg = (value: string, target: "latest" | "minor") => {
+  const parsed = field({ packageManager: value });
+  assert.ok(parsed);
+  return packageManagerPackage(parsed, target);
+};
+
+describe("packageManagerField", () => {
+  it("reads the package manager and version, without Corepack's hash", () => {
+    assert.deepEqual(field({ packageManager: "pnpm@12.21.0+sha512.abc" }), {
+      field: "pnpm@12.21.0+sha512.abc",
+      name: "pnpm",
+      version: "12.21.0",
+    });
+    assert.deepEqual(field({ packageManager: "yarn@4.0.0-rc.1" }), {
+      field: "yarn@4.0.0-rc.1",
+      name: "yarn",
+      version: "4.0.0-rc.1",
+    });
+  });
+
+  it("is undefined without a version, a package manager it knows, or the field", () => {
+    for (const packageManager of ["pnpm", "pnpm@12", "deno@2.0.0", "yarn@https://x/y.js", 12]) {
+      assert.equal(field({ packageManager }), undefined, String(packageManager));
+    }
+    assert.equal(field({}), undefined);
+    assert.equal(packageManagerField(undefined), undefined);
+  });
+});
+
+describe("packageManagerPackage", () => {
+  it("is the package manager's own package, but Yarn 2 and later's", () => {
+    assert.equal(pkg("pnpm@12.0.0", "latest"), "pnpm");
+    assert.equal(pkg("npm@11.0.0", "minor"), "npm");
+    assert.equal(pkg("bun@1.3.0", "latest"), "bun");
+    assert.equal(pkg("yarn@4.12.0", "latest"), "@yarnpkg/cli-dist");
+    assert.equal(pkg("yarn@4.12.0", "minor"), "@yarnpkg/cli-dist");
+  });
+
+  it("asks Yarn 1 about the newest Yarn, or the newest Yarn 1 on its major", () => {
+    assert.equal(pkg("yarn@1.22.22", "latest"), "@yarnpkg/cli-dist");
+    assert.equal(pkg("yarn@1.22.22", "minor"), "yarn");
   });
 });

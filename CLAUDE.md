@@ -17,7 +17,12 @@ the tests run the TypeScript directly. See `README.md` for what it checks.
   project uses, and Bun's cooldown from `bunfig.toml` (npm-check-updates
   reads npm's, pnpm's and Yarn's itself, not Bun's, and Yarn's only next to
   a lockfile, so Yarn's without `yarn.lock` is read here too).
-  `src/pnpm.ts`: pnpm 11+'s default `minimumReleaseAge`, which
+  `packageManagerField` and `packageManagerPackage` read `packageManager`
+  and name the npm package a package manager's releases are (Yarn 2+'s is
+  `@yarnpkg/cli-dist`). `src/node.ts`: `.node-version` and `.nvmrc`, judged
+  against Node.js's `index.json` (pure, but for `fetchNodeReleases`, which
+  reads `NODEJS_ORG_MIRROR`, as the tests' fake one in `test/fixtures.ts`
+  does). `src/pnpm.ts`: pnpm 11+'s default `minimumReleaseAge`, which
   npm-check-updates only applies when it's set, given to it as a copy of
   pnpm's global config. `src/check.ts` ties them together, asking about each
   package.json section on its own; `src/cli.ts` is the command
@@ -74,8 +79,9 @@ needs a line in its `needs`.
   take seconds a run)
 - `pnpm run smoke` (`scripts/smoke-test.sh`): packs the package, installs it
   with npm in a throwaway directory and runs the installed command against
-  the real registry, which must pass a dependency at its newest release and
-  fail an old one
+  the real registry and nodejs.org, which must pass a dependency, a
+  `packageManager` and a `.node-version` at the newest release and fail old
+  ones
 - `node dist/cli.js`: latest-or-bust checks its own dependencies (against a
   pull request's base; other runs pass), so add a dependency at its newest
   release

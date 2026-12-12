@@ -1,6 +1,7 @@
 # latest-or-bust
 
-Fail CI when a change adds or changes an npm dependency that isn't on its latest version.
+Fail CI when a change adds or changes an npm dependency that isn't on its latest version, or sets
+the package manager or Node.js to an older version than the newest.
 
 Dependabot and Renovate keep the dependencies you already have up to date. They don't stop a pull
 request from adding a new dependency at an old version, or from upgrading one only part of the way
@@ -102,6 +103,12 @@ Outside GitHub Actions, it always compares with the base revision, or where `HEA
 - Catalogs, default and named: pnpm's in `pnpm-workspace.yaml`, Yarn's in `.yarnrc.yml`, and Bun's
   in the root `package.json` (at the top level or in `workspaces`).
 
+- The package manager in the root `package.json`'s `packageManager` (`"pnpm@12.21.0"`, with or
+  without Corepack's `+sha512.…` hash), against the newest release of its npm package (`pnpm`,
+  `npm`, `bun`, or `@yarnpkg/cli-dist` for Yarn, as Corepack fetches it), with the same release-age
+  cooldown as the dependencies. A `packageManager` without a version, or with a URL, is skipped.
+- The Node.js version in `.node-version` and `.nvmrc` (see [Node.js](#nodejs)).
+
 A dependency counts as changed when its version spec changes at all, so a range whose floor isn't the
 newest release fails too (`^1.1.0` when 1.2.0 is out). A dependency moved to another section with
 the same spec hasn't changed. Specs that don't name a registry version
@@ -129,6 +136,26 @@ refuses the login, fails the check too: there's no telling whether it's the newe
 latest-or-bust doesn't read npm-check-updates' own config files (`.ncurc` and the like), so the
 options there can't change what it checks.
 
+### Node.js
+
+`.node-version` and `.nvmrc` (their first line that isn't blank or a `#` comment) are checked when
+a change adds one or changes the version in it. It must name the newest release of the newest LTS
+line, or of a newer line (a Current release, before it becomes LTS), as far as it goes:
+
+- `26`, `v26` or `26.x` names the whole line, so it passes while 26 is the newest LTS line (or a
+  Current one), and fails once a newer line is LTS, asking for that line (`26` → `28`).
+- `26.1` and `26.1.0` must be the newest minor version, or release, of their line (`26.1.0` →
+  `26.2.0`). A version on a line older than the newest LTS asks for that line's newest release.
+- `node`, `latest`, `current`, `stable`, `lts/*` and `lts-latest` always pass, and `lts/<codename>`
+  passes for the newest LTS line's codename. Anything else, such as a range (`>=26`), is an error.
+
+Node.js's releases come from `https://nodejs.org/dist/index.json` (prereleases left out), or from
+`$NODEJS_ORG_MIRROR/index.json` when that's set. No release-age cooldown applies to them: Node.js
+isn't installed from the npm registry. A version Node.js hasn't released fails the check, and if
+its releases can't be read, the check fails with an error. Other places a Node.js version can be
+named (`engines`, which is a range of the versions a package supports, `devEngines`, `volta`,
+`.tool-versions`, and workflows' `node-version`) aren't checked.
+
 ## Holding a dependency back
 
 To keep a dependency on an older version on purpose, exempt it in `latest-or-bust.json` at the
@@ -153,6 +180,18 @@ and catalog:
   for `^1.5.0`.
 - No `allow`: the dependency isn't checked at all.
 
+Exempt the package manager by its name (`"pnpm"`, `"npm"`, `"yarn"` or `"bun"`; with
+`"allow": "minor"`, a Yarn 1 project then wants the newest Yarn 1) and Node.js as `"node"` (with
+`"allow": "minor"`, it may stay on its line, but must name the newest release there):
+
+```json
+{
+  "exempt": {
+    "node": { "reason": "Our host runs Node.js 24", "allow": "minor" }
+  }
+}
+```
+
 Exempt dependencies are listed in the output with their reasons. Take an exemption off once its
 reason is gone.
 
@@ -173,6 +212,8 @@ one it can't look up. Put the registry in `.npmrc` too (Bun reads it as well), o
 ## Requirements
 
 Node.js 22.22.2 or later on the 22 line, 24.15.0 or later on the 24 line, or 26 and later; and git.
+To check `.node-version` or `.nvmrc`, it needs to reach nodejs.org (or `NODEJS_ORG_MIRROR`); Node.js
+reads `HTTPS_PROXY` for that only with `NODE_USE_ENV_PROXY=1`.
 
 ## Development
 
