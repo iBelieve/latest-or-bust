@@ -11,14 +11,19 @@ Checks the package manager and Node.js versions too, and can pass pull requests 
 branch into another.
 
 - Checks the package manager and Node.js too. When a change sets or changes the root
-  `package.json`'s `packageManager`, it must name the newest release of that package manager (Yarn's
-  from `@yarnpkg/cli-dist`, as Corepack fetches it), after the same cooldown as the dependencies.
-  When a change adds or changes `.node-version` or `.nvmrc`, it must name the newest release of the
-  newest LTS line or a newer line, as far as it goes: `26` passes while 26 is the newest LTS line,
-  `26.1.0` must be the newest 26.x. Node.js's releases come from nodejs.org, or
-  `NODEJS_ORG_MIRROR`. Exempt them in `latest-or-bust.json` as `"pnpm"` (or `"npm"`, `"yarn"`,
-  `"bun"`) and `"node"`.
-
+  `package.json`'s `packageManager`, it must name the newest release of that package manager, after
+  the same cooldown as the dependencies. Yarn's comes from `@yarnpkg/cli-dist`, as Corepack fetches
+  Yarn 2 and later, so a Yarn 1 project is asked to move to the newest Yarn, unless `"yarn"` is
+  exempt with `"allow": "minor"`, which wants the newest Yarn 1. When a change adds or changes
+  `.node-version` or `.nvmrc`, it must name the newest release of the newest LTS line or a newer
+  line, as far as it goes: `26` passes while 26 is the newest LTS line, `26.1.0` must be the newest
+  26.x. A version latest-or-bust doesn't understand, such as `system` or `>=26`, is an error,
+  unless `"node"` is exempt without `allow`. Node.js's releases come from nodejs.org, or
+  `NODEJS_ORG_MIRROR`, and the check fails with an error if they can't be read (behind a proxy,
+  Node.js reads `HTTPS_PROXY` only with `NODE_USE_ENV_PROXY=1`). Exempt them in
+  `latest-or-bust.json` as `"pnpm"` (or `"npm"`, `"yarn"`, `"bun"`) and `"node"`. These names are
+  shared with the npm packages of the same name, so an exemption you already have for one of those
+  packages now covers the package manager or Node.js too, and the other way round.
 - `promotions` in `latest-or-bust.json` lists the branches you release by merging into another,
   such as `[{ "from": "develop", "into": "master" }]`. On GitHub Actions, a pull request between
   them passes without a check, like a push: its dependencies were checked on their way into
