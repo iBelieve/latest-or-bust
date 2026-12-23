@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { CONFIG_FILE, parseConfig, type Exemption } from "../src/config.ts";
 
 fc.configureGlobal({ numRuns: Number(process.env["FC_RUNS"]) || 200 });
@@ -24,8 +24,8 @@ const exemptions = fc.dictionary(name, exemption, { maxKeys: 6 });
 const unknownKey = (known: string[]) => fc.string().filter((key) => !known.includes(key));
 
 describe("parseConfig", () => {
-  it("reads back the exemptions it's given", () => {
-    fc.assert(
+  it("reads back the exemptions it's given", async () => {
+    await fc.assert(
       fc.property(exemptions, fc.boolean(), (exempt, schema) => {
         const text = JSON.stringify({ ...(schema ? { $schema: "./schema.json" } : {}), exempt });
         assert.deepEqual(parseConfig(text).exempt, new Map(Object.entries(exempt)));
@@ -33,8 +33,8 @@ describe("parseConfig", () => {
     );
   });
 
-  it("refuses an exemption without a real reason", () => {
-    fc.assert(
+  it("refuses an exemption without a real reason", async () => {
+    await fc.assert(
       fc.property(
         exemptions,
         name,
@@ -51,8 +51,8 @@ describe("parseConfig", () => {
     );
   });
 
-  it("refuses keys it doesn't know, at either level", () => {
-    fc.assert(
+  it("refuses keys it doesn't know, at either level", async () => {
+    await fc.assert(
       fc.property(
         exemptions,
         unknownKey(["$schema", "exempt", "promotions"]),
@@ -62,7 +62,7 @@ describe("parseConfig", () => {
         },
       ),
     );
-    fc.assert(
+    await fc.assert(
       fc.property(
         name,
         exemption,
@@ -76,8 +76,8 @@ describe("parseConfig", () => {
     );
   });
 
-  it("names every unknown key", () => {
-    fc.assert(
+  it("names every unknown key", async () => {
+    await fc.assert(
       fc.property(
         fc.uniqueArray(
           fc.stringMatching(/^[a-z]{1,8}$/).filter((key) => key !== "exempt"),
@@ -93,8 +93,8 @@ describe("parseConfig", () => {
     );
   });
 
-  it("either reads any JSON or fails naming the file", () => {
-    fc.assert(
+  it("either reads any JSON or fails naming the file", async () => {
+    await fc.assert(
       fc.property(
         fc.oneof(
           fc.json(),
