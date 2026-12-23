@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { stringify } from "yaml";
 import {
   catalogSpecs,
@@ -135,16 +135,16 @@ const change = specs().chain((base) =>
 );
 
 describe("changedEntries", () => {
-  it("finds nothing when nothing changed", () => {
-    fc.assert(
+  it("finds nothing when nothing changed", async () => {
+    await fc.assert(
       fc.property(specs(), (same) => {
         assert.equal(changedEntries(same, new Map(same)).size, 0);
       }),
     );
   });
 
-  it("finds exactly the registry specs that were added or changed", () => {
-    fc.assert(
+  it("finds exactly the registry specs that were added or changed", async () => {
+    await fc.assert(
       fc.property(change, ({ base, head }) => {
         const expected = [...head]
           .filter(([name, value]) => base.get(name) !== value && isRegistry(value))
@@ -157,8 +157,8 @@ describe("changedEntries", () => {
     );
   });
 
-  it("never reports a removed dependency", () => {
-    fc.assert(
+  it("never reports a removed dependency", async () => {
+    await fc.assert(
       fc.property(specs(), specs(), (base, head) => {
         for (const entries of changedEntries(base, head).values()) {
           for (const name of entries.keys()) assert.ok(head.has(name));
@@ -167,8 +167,8 @@ describe("changedEntries", () => {
     );
   });
 
-  it("splits catalog entries back into the catalogs they came from", () => {
-    fc.assert(
+  it("splits catalog entries back into the catalogs they came from", async () => {
+    await fc.assert(
       fc.property(catalogs, (workspace) => {
         const found = changedEntries(new Map(), catalogSpecs(workspaceYaml(workspace)));
         const expected = new Map<string, Specs>();
@@ -186,8 +186,8 @@ describe("changedEntries", () => {
 });
 
 describe("changedNames", () => {
-  it("is the sorted, distinct names changedEntries finds in every catalog", () => {
-    fc.assert(
+  it("is the sorted, distinct names changedEntries finds in every catalog", async () => {
+    await fc.assert(
       fc.property(catalogs, catalogs, (before, after) => {
         const [base, head] = [before, after].map((workspace) =>
           catalogSpecs(workspaceYaml(workspace)),
@@ -214,10 +214,10 @@ const strings = (entries: Record<string, unknown> | undefined): Specs =>
   );
 
 describe("manifestSpecs", () => {
-  it("reads back each installed section's string specs, and nothing else", () => {
+  it("reads back each installed section's string specs, and nothing else", async () => {
     // A section's entry is a spec, or anything else JSON allows, which isn't one.
     const section = fc.dictionary(packageName, fc.oneof(spec, fc.jsonValue()), { maxKeys: 6 });
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.record(
           {
@@ -240,8 +240,8 @@ describe("manifestSpecs", () => {
     );
   });
 
-  it("reads any JSON without throwing", () => {
-    fc.assert(
+  it("reads any JSON without throwing", async () => {
+    await fc.assert(
       fc.property(fc.json(), (text) => {
         for (const section of Object.values(manifestSpecs(text))) {
           for (const value of section.values()) assert.equal(typeof value, "string");
@@ -252,8 +252,8 @@ describe("manifestSpecs", () => {
 });
 
 describe("catalogSpecs", () => {
-  it("finds no catalogs in a pnpm-workspace.yaml that isn't a mapping", () => {
-    fc.assert(
+  it("finds no catalogs in a pnpm-workspace.yaml that isn't a mapping", async () => {
+    await fc.assert(
       fc.property(
         fc.oneof(
           fc.constantFrom("", "# just a comment\n", "~\n"),
@@ -283,8 +283,8 @@ describe("workspacePatterns", () => {
     },
   );
 
-  it("reads pnpm-workspace.yaml's packages, then package.json's workspaces, in either form", () => {
-    fc.assert(
+  it("reads pnpm-workspace.yaml's packages, then package.json's workspaces, in either form", async () => {
+    await fc.assert(
       fc.property(patterns, patterns, fc.boolean(), (pnpm, npm, wrapped) => {
         const manifest = JSON.stringify({ workspaces: wrapped ? { packages: npm } : npm });
         assert.deepEqual(workspacePatterns(manifest, stringify({ packages: pnpm })), [
@@ -295,8 +295,8 @@ describe("workspacePatterns", () => {
     );
   });
 
-  it("refuses anything but a list of strings", () => {
-    fc.assert(
+  it("refuses anything but a list of strings", async () => {
+    await fc.assert(
       fc.property(
         // Not a list of strings, nor an object (package.json's { packages }).
         fc
@@ -326,8 +326,8 @@ describe("matchWorkspaces", () => {
   const dirs = fc.uniqueArray(dir, { maxLength: 8 });
   const someDirs = fc.uniqueArray(dir, { minLength: 1, maxLength: 8 });
 
-  it("takes in a directory named outright, however it's written", () => {
-    fc.assert(
+  it("takes in a directory named outright, however it's written", async () => {
+    await fc.assert(
       fc.property(
         someDirs,
         fc.nat(),
@@ -341,8 +341,8 @@ describe("matchWorkspaces", () => {
     );
   });
 
-  it("is a sorted subset of the candidates, without the excluded ones", () => {
-    fc.assert(
+  it("is a sorted subset of the candidates, without the excluded ones", async () => {
+    await fc.assert(
       fc.property(
         dirs,
         fc.array(
@@ -369,8 +369,8 @@ describe("matchWorkspaces", () => {
     );
   });
 
-  it("takes in every candidate for **, and none without a pattern", () => {
-    fc.assert(
+  it("takes in every candidate for **, and none without a pattern", async () => {
+    await fc.assert(
       fc.property(dirs, (candidates) => {
         assert.deepEqual(matchWorkspaces(["**"], candidates), candidates.toSorted());
         assert.deepEqual(matchWorkspaces([], candidates), []);
