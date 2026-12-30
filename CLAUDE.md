@@ -51,9 +51,9 @@ needs a line in its `needs`.
 - `pnpm run format:check` (Prettier), `pnpm run typecheck` (TypeScript 7),
   `pnpm run lint` (oxlint with type-aware rules via tsrs, all errors),
   `pnpm run build`
-- `pnpm run fallow` (Fallow's `dead-code`, then `dupes`): fails on unused
-  files, exports and dependencies (dev ones too), import cycles and
-  duplicated code. Remove what's really unused, or record a deliberate
+- `pnpm run fallow` (Fallow's `dead-code`, `architecture` and
+  `duplication`): fails on unused files, exports and dependencies (dev ones
+  too), import cycles and duplicated code. Remove what's really unused, or record a deliberate
   exception in `.fallowrc.json` or with a
   `// fallow-ignore-next-line <rule> -- why` comment (a reason is required)
 - `pnpm test` (node:test; CI runs it on Node.js 22, 24 and 26, the lines
