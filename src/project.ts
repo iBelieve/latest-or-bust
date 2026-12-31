@@ -14,7 +14,7 @@ interface Project {
 }
 
 /** `dir` and the folders above it, up to ".", the top. */
-function upFrom(dir: string): string[] {
+export function upFrom(dir: string): string[] {
   return dir === "." ? ["."] : [dir, ...upFrom(posix.dirname(dir))];
 }
 

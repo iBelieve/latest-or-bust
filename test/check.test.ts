@@ -142,17 +142,17 @@ function bareProject(manifest: object, files: Record<string, string> = {}): void
   repo.write({ ".npmrc": `registry=${registry.url}\n`, ...files, "package.json": manifest });
 }
 
-const run = (base: string): Promise<CheckResult> => check({ root: repo.root, base });
+const run = (base: string, root = repo.root): Promise<CheckResult> => check({ root, base });
 
 /**
  * `run`, with a throwaway home directory: Yarn's user .yarnrc.yml is
  * ~/.yarnrc.yml, and the machine's mustn't change what the tests find.
  */
-async function runAtHome(base: string): Promise<CheckResult> {
+async function runAtHome(base: string, root?: string): Promise<CheckResult> {
   const saved = { HOME: process.env["HOME"], USERPROFILE: process.env["USERPROFILE"] };
   process.env["HOME"] = process.env["USERPROFILE"] = configHome;
   try {
-    return await run(base);
+    return await run(base, root);
   } finally {
     for (const [name, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[name];
@@ -191,8 +191,7 @@ const pnpmManaging = (field?: string, files: Record<string, string | object> = {
   });
 
 /** Runs the check on the project in web/. */
-const runInWeb = (base: string): Promise<CheckResult> =>
-  check({ root: join(repo.root, "web"), base });
+const runInWeb = (base: string): Promise<CheckResult> => run(base, join(repo.root, "web"));
 
 /** A pnpm project in web/, beside an npm one at the top whose files mustn't be read. */
 function webProject(files: Record<string, string | object>): void {
@@ -765,6 +764,83 @@ describe("check", () => {
       const result = await runInWeb(base);
       assert.deepEqual(result.exempted, [{ file: "package.json", name: "foo", reason: "in web" }]);
       assert.deepEqual(result.outdated, []);
+    });
+
+    it("honors the nearest .yarnrc.yml's npmMinimalAgeGate, up to the top, as Yarn does", async () => {
+      const packageManager = "yarn@4.12.0";
+      const web = join(repo.root, "web");
+      repo.write({
+        ".yarnrc.yml": "npmMinimalAgeGate: 1d\n",
+        "web/.npmrc": `registry=${registry.url}\n`,
+        "web/.yarnrc.yml": "npmPreapprovedPackages: [hot]\n",
+        "web/yarn.lock": "",
+        "web/package.json": { packageManager },
+      });
+      const base = repo.commit();
+      const dependencies = { foo: "1.1.0", hot: "1.0.0" };
+      repo.write({ "web/package.json": { packageManager, dependencies } });
+      // hot is preapproved in web/, though the gate is set above it.
+      assert.deepEqual(outdated(await runAtHome(base, web)), [
+        "package.json foo 1.1.0 → 1.2.0",
+        "package.json hot 1.0.0 → 1.1.0",
+      ]);
+      // One nearer that turns it off wins.
+      repo.write({ "web/.yarnrc.yml": "npmMinimalAgeGate: 0\n" });
+      assert.deepEqual(outdated(await runAtHome(base, web)), [
+        "package.json foo 1.1.0 → 1.3.0",
+        "package.json hot 1.0.0 → 1.1.0",
+      ]);
+    });
+
+    it("checks Yarn's catalogs above the project, but not another project's", async () => {
+      const yarnrc = "npmMinimalAgeGate: 1d\ncatalog:\n  foo: ";
+      repo.write({
+        ".yarnrc.yml": `${yarnrc}1.0.0\n`,
+        "apps/web/.npmrc": `registry=${registry.url}\n`,
+        "apps/web/yarn.lock": "",
+        "apps/web/package.json": { packageManager: "yarn@4.12.0" },
+      });
+      const base = repo.commit();
+      repo.write({ ".yarnrc.yml": `${yarnrc}1.1.0\n` });
+      const web = join(repo.root, "apps/web");
+      assert.deepEqual(outdated(await runAtHome(base, web)), [
+        "../../.yarnrc.yml foo 1.1.0 → 1.2.0",
+      ]);
+      repo.write({ "package.json": {} });
+      assert.equal((await runAtHome(base, web)).checked.size, 0);
+    });
+
+    it("compares linked manifests and catalogs by what the files they link to say", async () => {
+      const files = {
+        "shared.json": { dependencies: { foo: "1.0.0" } },
+        "shared.yaml": "minimumReleaseAge: 1440\ncatalog:\n  foo: 1.0.0\n",
+        "web/.npmrc": `registry=${registry.url}\n`,
+      };
+      repo.write(files);
+      symlinkSync("../shared.json", join(repo.root, "web/package.json"));
+      symlinkSync("../shared.yaml", join(repo.root, "web/pnpm-workspace.yaml"));
+      const base = repo.commit();
+      assert.equal((await runInWeb(base)).checked.size, 0);
+      repo.write({ "shared.json": { dependencies: { foo: "1.1.0" } } });
+      assert.deepEqual(outdated(await runInWeb(base)), ["package.json foo 1.1.0 → 1.2.0"]);
+    });
+
+    it("checks workspace packages outside the project's folder", async () => {
+      const workspace = {
+        "web/pnpm-workspace.yaml": "minimumReleaseAge: 1440\npackages: [packages/*, ../shared]\n",
+      };
+      webProject({ ...workspace, "shared/package.json": {}, "other/package.json": {} });
+      const base = repo.commit();
+      const manifest = { dependencies: { foo: "1.1.0" } };
+      repo.write({
+        "shared/package.json": manifest,
+        "other/package.json": manifest,
+        "web/packages/a/package.json": manifest,
+      });
+      assert.deepEqual(outdated(await runInWeb(base)), [
+        "../shared/package.json foo 1.1.0 → 1.2.0",
+        "packages/a/package.json foo 1.1.0 → 1.2.0",
+      ]);
     });
 
     it("follows a version file linked to the one at the top", async () => {

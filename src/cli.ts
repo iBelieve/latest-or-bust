@@ -5,7 +5,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { check, type CheckResult, type Place } from "./check.ts";
 import { CONFIG_FILE, parseConfig } from "./config.ts";
-import { defaultBase, inWorkingTree, resolveCommit } from "./git.ts";
+import { defaultBase, inWorkingTree, resolveCommit, workingTree } from "./git.ts";
 import { detect } from "./github.ts";
 import { isRecord } from "./manifests.ts";
 import { findProject } from "./project.ts";
@@ -160,15 +160,18 @@ async function main(args: string[]): Promise<boolean> {
     console.error(USAGE);
     return false;
   }
-  const { root, folder } = findProject(process.cwd());
+  const cwd = process.cwd();
+  // The project is found only when it's needed: that reads its manifests, and
+  // a run with nothing to check doesn't depend on those.
+  const promotions = () =>
+    parseConfig(inWorkingTree(findProject(cwd).root, CONFIG_FILE)).promotions;
   const detected =
-    first === undefined
-      ? detect(root, process.env, () => parseConfig(inWorkingTree(root, CONFIG_FILE)).promotions)
-      : undefined;
+    first === undefined ? detect(workingTree(cwd).top, process.env, promotions) : undefined;
   if (detected !== undefined && "skip" in detected) {
     console.log(detected.skip);
     return true;
   }
+  const { root, folder } = findProject(cwd);
   noteNcurc(root);
   let since: string;
   let base: string;

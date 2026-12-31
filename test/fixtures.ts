@@ -75,7 +75,12 @@ export async function startNodeDist(
 ): Promise<Registry> {
   const server = createServer((request, response) => {
     const found = request.url === "/index.json";
-    response.writeHead(found ? 200 : 404, { "content-type": "application/json" });
+    // Not kept alive: the tests read it from this same process, whose next
+    // request could otherwise go out on a connection just as it times out.
+    response.writeHead(found ? 200 : 404, {
+      "content-type": "application/json",
+      connection: "close",
+    });
     response.end(found ? index : "{}");
   });
   return listen(server);

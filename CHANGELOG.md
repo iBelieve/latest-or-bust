@@ -13,6 +13,9 @@ it's below 1.0, a minor version may change behaviour.
   is a package of, so nothing changes for a project at the top, or when it's run in one of its
   workspace packages. Run in a folder with a `package.json` of its own that isn't in the workspace
   above it, it now checks that folder instead of the top.
+- A `package.json`, `pnpm-workspace.yaml` or `.yarnrc.yml` that's a symbolic link is compared by what
+  the file it links to said at the base. Before, a linked `package.json` was an error, and every
+  entry of a linked file's catalogs counted as new.
 
 ## 0.3.0
 

@@ -188,6 +188,28 @@ describe("latest-or-bust", () => {
     assert.match(top.stderr, /run latest-or-bust in the folder of the project to check/);
   });
 
+  it("checks a subfolder's project from a git hook in a linked worktree", async () => {
+    repo.write({
+      "package.json": { dependencies: { foo: "1.0.0" } },
+      "web/.npmrc": `registry=${registry.url}\n`,
+      "web/package.json": {},
+    });
+    repo.commit();
+    const worktree = join(repo.root, "linked");
+    repo.git("worktree", "add", "--quiet", "-b", "linked", worktree);
+    writeFileSync(
+      join(worktree, "web/package.json"),
+      JSON.stringify({ dependencies: { foo: "1.0.0" } }),
+    );
+    // As git runs a hook there: compared with the top's package.json, foo would look unchanged.
+    const run = await cli(join(worktree, "web"), ["HEAD"], {
+      GIT_DIR: join(repo.root, ".git/worktrees/linked"),
+    });
+    assert.equal(run.code, 1, run.stderr);
+    assert.match(run.stdout, /changed in web since HEAD/);
+    assert.match(run.stderr, /\n {2}package\.json {2}foo {2}1\.0\.0 → 1\.1\.0\n/);
+  });
+
   it("names the section of a dependency that's in more than one", async () => {
     repo.write({ "package.json": {} });
     repo.commit();
@@ -414,8 +436,8 @@ describe("latest-or-bust", () => {
       assert.match(run.stderr, /package\.json {2}foo {2}1\.0\.0 → 1\.1\.0/);
     });
 
-    it("doesn't read latest-or-bust.json on a run with nothing to check", async () => {
-      repo.write({ "package.json": {}, "latest-or-bust.json": { future: true } });
+    it("doesn't read latest-or-bust.json or the manifests on a run with nothing to check", async () => {
+      repo.write({ "package.json": "{", "latest-or-bust.json": { future: true } });
       repo.commit();
       const run = await cli(repo.root, [], github("push"));
       assert.equal(run.code, 0, run.stderr);

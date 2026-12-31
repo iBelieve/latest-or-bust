@@ -19,7 +19,8 @@ the tests run the TypeScript directly. See `README.md` for what it checks.
   change what it does. `src/packageManager.ts`: which package manager a
   project uses, and Bun's cooldown from `bunfig.toml` (npm-check-updates
   reads npm's, pnpm's and Yarn's itself, not Bun's, and Yarn's only next to
-  a lockfile, so Yarn's without `yarn.lock` is read here too).
+  a lockfile, so Yarn's without `yarn.lock`, or in a subfolder of the
+  repository, is read here too).
   `packageManagerField` and `packageManagerPackage` read `packageManager`
   and name the npm package a package manager's releases are (Yarn 2+'s is
   `@yarnpkg/cli-dist`). `src/node.ts`: `.node-version` and `.nvmrc`, judged

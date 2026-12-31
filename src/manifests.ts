@@ -143,6 +143,11 @@ export function workspacePatterns(
 const normalize = (pattern: string): string =>
   posix.normalize(pattern).replace(/^\.\//, "").replace(/\/+$/, "");
 
+/** Whether a workspace pattern takes in packages outside the root's folder ("../shared"), as pnpm allows. */
+export function reachesOutside(patterns: string[]): boolean {
+  return patterns.some((pattern) => normalize(pattern).startsWith("../"));
+}
+
 // Matched as npm and pnpm do, by the package.json under each: so
 // "packages/**" takes in "packages" itself too.
 const matchesAny = (dir: string, globs: string[]): boolean =>

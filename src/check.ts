@@ -10,7 +10,13 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, posix } from "node:path";
 import { CONFIG_FILE, parseConfig, type Config } from "./config.ts";
-import { atRevision, inWorkingTree, packageDirectories, resolvedAtRevision } from "./git.ts";
+import {
+  atRevision,
+  inWorkingTree,
+  packageDirectories,
+  resolvedAtRevision,
+  workingTree,
+} from "./git.ts";
 import {
   catalogSpecs,
   changedEntries,
@@ -21,6 +27,7 @@ import {
   matchWorkspaces,
   parsing,
   PNPM_WORKSPACE,
+  reachesOutside,
   workspacePatterns,
   type Section,
   type Specs,
@@ -42,10 +49,13 @@ import {
   MARKER_FILES,
   packageManagerField,
   packageManagerPackage,
+  preapprovedPackages,
+  setsAgeGate,
   yarnCooldown,
   type Cooldown,
 } from "./packageManager.ts";
 import { defaultCooldownConfig } from "./pnpm.ts";
+import { upFrom } from "./project.ts";
 
 const byName = (a: { name: string }, b: { name: string }): number => (a.name < b.name ? -1 : 1);
 
@@ -158,21 +168,42 @@ function bunCooldownAt(root: string): Cooldown {
 }
 
 /**
- * Yarn's cooldown in a project without yarn.lock at the root.
- * npm-check-updates reads .yarnrc.yml only next to the nearest lockfile, up
- * from the root, so it would miss the project's (or read another
- * directory's): read here as it reads them, the project's .yarnrc.yml, else
- * ~/.yarnrc.yml. It's passed even when unset, so npm-check-updates doesn't
- * look for one of its own.
+ * Yarn's cooldown in a project without yarn.lock at the root, or in a
+ * subfolder of the repository. npm-check-updates reads .yarnrc.yml only next
+ * to the nearest lockfile, up from the root, so it would miss the project's
+ * (or read another directory's), and any above the project, which Yarn reads
+ * too: read here as it reads them, the nearest .yarnrc.yml that sets it, up
+ * from the root to the top of the repository, else ~/.yarnrc.yml. The packages
+ * it doesn't apply to are all of theirs together, as Yarn adds them up. It's
+ * passed even when unset, so npm-check-updates doesn't look for one of its own.
  */
 function yarnCooldownAt(root: string): Cooldown {
+  const { top, folder } = workingTree(root);
+  const yarnrcs = upFrom(folder).map((dir) => inWorkingTree(top, posix.join(dir, YARNRC)));
   let home: string | undefined;
   try {
     home = readFileSync(join(homedir(), YARNRC), "utf8");
   } catch {
     // None, or unreadable: npm-check-updates passes it over too.
   }
-  return yarnCooldown(inWorkingTree(root, YARNRC), home) ?? { minutes: 0, exclude: [] };
+  const cooldown = yarnCooldown(yarnrcs.find(setsAgeGate), home);
+  if (cooldown === undefined) return { minutes: 0, exclude: [] };
+  const exclude = new Set([...cooldown.exclude, ...yarnrcs.flatMap(preapprovedPackages)]);
+  return { ...cooldown, exclude: [...exclude] };
+}
+
+/**
+ * The .yarnrc.yml files above a Yarn project, relative to its root: Yarn
+ * takes their catalogs too. Not one beside a package.json, which is checked by
+ * running there, with that project's exemptions; without one, it only can be
+ * from here.
+ */
+function yarnrcsAbove(root: string): string[] {
+  const { top, folder } = workingTree(root);
+  return upFrom(folder)
+    .slice(1)
+    .filter((dir) => inWorkingTree(top, posix.join(dir, "package.json")) === undefined)
+    .map((dir) => posix.join(posix.relative(folder, dir), YARNRC));
 }
 
 function outdatedIn(
@@ -250,7 +281,8 @@ async function checkManifest(
   { root, base }: CheckOptions,
   manifest: string,
 ): Promise<void> {
-  const [text, previousText] = [inWorkingTree(root, manifest), atRevision(root, base, manifest)];
+  const text = inWorkingTree(root, manifest);
+  const previousText = resolvedAtRevision(root, base, manifest);
   const current = parsing(manifest, () => manifestSpecs(text));
   const previous = parsing(`${manifest} at ${base}`, () => manifestSpecs(previousText));
   // A name in more than one section is reported with the section it's in.
@@ -285,17 +317,22 @@ async function checkManifest(
   sortFrom(result.notFound, notFound);
 }
 
-/** Checks the catalogs, each on its own, so each entry is judged by its own spec. */
+/**
+ * Checks the catalogs, in CATALOGS' files and the `yarnrcs` above the project,
+ * each on its own, so each entry is judged by its own spec.
+ */
 async function checkCatalogs(
   ncu: Ncu,
   config: Config,
   result: CheckResult,
   { root, base }: CheckOptions,
+  yarnrcs: string[],
 ): Promise<void> {
-  for (const [file, specs] of CATALOGS) {
+  const above = yarnrcs.map((file): (typeof CATALOGS)[number] => [file, catalogSpecs]);
+  for (const [file, specs] of [...CATALOGS, ...above]) {
     const catalog = parsing(file, () => specs(inWorkingTree(root, file)));
     const previousCatalog = parsing(`${file} at ${base}`, () =>
-      specs(atRevision(root, base, file)),
+      specs(resolvedAtRevision(root, base, file)),
     );
     const catalogNames = changedNames(previousCatalog, catalog);
     if (catalogNames.length === 0) continue;
@@ -330,7 +367,7 @@ async function checkPackageManager(
     packageManagerField(inWorkingTree(root, "package.json")),
   );
   const previous = parsing(`package.json at ${base}`, () =>
-    packageManagerField(atRevision(root, base, "package.json")),
+    packageManagerField(resolvedAtRevision(root, base, "package.json")),
   );
   // Corepack's hash isn't the version: a change to it alone changes nothing here.
   if (
@@ -435,7 +472,8 @@ async function checkNode(
 export async function check(options: CheckOptions): Promise<CheckResult> {
   const { root, base } = options;
   const result: CheckResult = { checked: new Map(), exempted: [], outdated: [], notFound: [] };
-  const before = (path: string) => atRevision(root, base, path);
+  // Through symbolic links, as the working tree is read.
+  const before = (path: string) => resolvedAtRevision(root, base, path);
   const now = (path: string) => inWorkingTree(root, path);
   const config = parseConfig(now(CONFIG_FILE));
 
@@ -459,19 +497,22 @@ export async function check(options: CheckOptions): Promise<CheckResult> {
   const packageManager = parsing("package.json", () => detectPackageManager(rootManifest, present));
   const isPnpm = packageManager === "pnpm";
   // npm-check-updates reads the others' cooldowns itself, but not Bun's, nor
-  // Yarn's without yarn.lock. Bun's is passed even when unset: given none,
-  // npm-check-updates would take npm's min-release-age from .npmrc, which Bun
-  // doesn't read.
+  // Yarn's without yarn.lock, or from above the project. Bun's is passed even
+  // when unset: given none, npm-check-updates would take npm's min-release-age
+  // from .npmrc, which Bun doesn't read.
   const cooldown =
     packageManager === "bun"
       ? bunCooldownAt(root)
-      : packageManager === "yarn" && !present.has("yarn.lock")
+      : packageManager === "yarn" && (!present.has("yarn.lock") || workingTree(root).folder !== ".")
         ? yarnCooldownAt(root)
         : undefined;
   const patterns = parsing(`the workspace packages in package.json or ${PNPM_WORKSPACE}`, () =>
     workspacePatterns(rootManifest, workspace),
   );
-  const dirs = [".", ...matchWorkspaces(patterns, packageDirectories(root))];
+  const dirs = [
+    ".",
+    ...matchWorkspaces(patterns, packageDirectories(root, reachesOutside(patterns))),
+  ];
   let pnpmConfigHome: string | undefined;
   let ncuOptions: Promise<NcuOptions> | undefined;
   const ncu: Ncu = () =>
@@ -489,7 +530,13 @@ export async function check(options: CheckOptions): Promise<CheckResult> {
   try {
     for (const dir of dirs)
       await checkManifest(ncu, config, result, options, posix.join(dir, "package.json"));
-    await checkCatalogs(ncu, config, result, options);
+    await checkCatalogs(
+      ncu,
+      config,
+      result,
+      options,
+      packageManager === "yarn" ? yarnrcsAbove(root) : [],
+    );
     await checkPackageManager(ncu, config, result, options);
     await checkNode(config, result, options);
   } finally {

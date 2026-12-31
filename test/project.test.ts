@@ -33,6 +33,12 @@ describe("findProject", () => {
     assert.equal(projectFrom("sites/web/src/pages"), "sites/web");
   });
 
+  it("finds the project in a folder whose name starts or ends with a space", () => {
+    repo.write({ "package.json": {}, " web/package.json": {}, "web /package.json": {} });
+    assert.equal(projectFrom(" web"), " web");
+    assert.equal(projectFrom("web "), "web ");
+  });
+
   it("finds a subfolder's own project, though there's another at the top", () => {
     repo.write({ "package.json": { workspaces: ["packages/*"] }, "web/package.json": {} });
     assert.equal(projectFrom("web"), "web");

@@ -7,16 +7,33 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 
+/**
+ * The environment git runs in. In a linked worktree, git gives its hooks a
+ * GIT_DIR, and with that but no GIT_WORK_TREE it takes the folder it runs in
+ * for the top of the working tree, so a subfolder's files would be compared
+ * with the top's. Left out, git finds both from the folder.
+ */
+function gitEnvironment(): NodeJS.ProcessEnv {
+  const { GIT_DIR: dir, ...rest } = process.env;
+  return dir === undefined || rest["GIT_WORK_TREE"] !== undefined ? process.env : rest;
+}
+
 function git(cwd: string, args: string[]): string {
-  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  return execFileSync("git", args, {
+    cwd,
+    env: gitEnvironment(),
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
 }
 
 function tryGit(cwd: string, args: string[]): string | undefined {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+  const result = spawnSync("git", args, { cwd, env: gitEnvironment(), encoding: "utf8" });
   // Git didn't run at all (it isn't installed, say): that's no answer, so
   // don't pass it off as "not a repository" or "no such revision".
   if (result.error !== undefined) throw result.error;
-  return result.status === 0 ? result.stdout.trim() : undefined;
+  // Only the newline: a folder's name can start or end with a space.
+  return result.status === 0 ? result.stdout.replace(/\r?\n$/, "") : undefined;
 }
 
 /** The top of the working tree that `cwd` is in, and `cwd` relative to it ("." for the top), with forward slashes. */
@@ -77,6 +94,7 @@ export function ensureCommit(root: string, commit: string): void {
   if (tryGit(root, ["cat-file", "-e", `${commit}^{commit}`]) !== undefined) return;
   const fetch = spawnSync("git", ["fetch", "--quiet", "--no-tags", "--depth=1", "origin", commit], {
     cwd: root,
+    env: gitEnvironment(),
     encoding: "utf8",
   });
   if (fetch.error !== undefined) throw fetch.error;
@@ -133,9 +151,10 @@ export function inWorkingTree(root: string, path: string): string | undefined {
 /**
  * The directories, other than the root, holding a package.json that git
  * tracks or would track (untracked but not ignored), with forward slashes,
- * leaving out node_modules.
+ * leaving out node_modules. Those under the root, or with `outside`, in the
+ * rest of the repository too ("../shared").
  */
-export function packageDirectories(root: string): string[] {
+export function packageDirectories(root: string, outside = false): string[] {
   const files = git(root, [
     "ls-files",
     "-z",
@@ -143,14 +162,15 @@ export function packageDirectories(root: string): string[] {
     "--others",
     "--exclude-standard",
     "--",
-    "*/package.json",
+    outside ? ":(top,glob)**/package.json" : "*/package.json",
     // Left out by git, not after: in a repository that doesn't ignore
     // node_modules, their package.json files could overflow the output buffer.
-    ":(exclude,glob)**/node_modules/**",
+    `:(${outside ? "top," : ""}exclude,glob)**/node_modules/**`,
   ]);
   const dirs = new Set<string>();
   for (const file of files.split("\0")) {
     if (posix.basename(file) === "package.json") dirs.add(posix.dirname(file));
   }
+  dirs.delete(".");
   return [...dirs];
 }
