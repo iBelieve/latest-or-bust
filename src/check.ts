@@ -10,13 +10,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, posix } from "node:path";
 import { CONFIG_FILE, parseConfig, type Config } from "./config.ts";
-import {
-  atRevision,
-  inWorkingTree,
-  packageDirectories,
-  resolvedAtRevision,
-  workingTree,
-} from "./git.ts";
+import { atRevision, inWorkingTree, packageDirectories, resolvedAtRevision } from "./git.ts";
 import {
   catalogSpecs,
   changedEntries,
@@ -25,8 +19,6 @@ import {
   manifestCatalogSpecs,
   manifestSpecs,
   matchWorkspaces,
-  parsing,
-  PNPM_WORKSPACE,
   reachesOutside,
   workspacePatterns,
   type Section,
@@ -49,16 +41,14 @@ import {
   MARKER_FILES,
   packageManagerField,
   packageManagerPackage,
-  preapprovedPackages,
-  setsAgeGate,
   yarnCooldown,
   type Cooldown,
 } from "./packageManager.ts";
 import { defaultCooldownConfig } from "./pnpm.ts";
-import { upFrom } from "./project.ts";
 
 const byName = (a: { name: string }, b: { name: string }): number => (a.name < b.name ? -1 : 1);
 
+const PNPM_WORKSPACE = "pnpm-workspace.yaml";
 const BUNFIG = "bunfig.toml";
 const YARNRC = ".yarnrc.yml";
 
@@ -145,10 +135,19 @@ export interface CheckResult {
 }
 
 interface CheckOptions {
-  /** The project's root: the top of the repository, or a subfolder of it. */
+  /** The project's root, where the command runs: the top of the repository, or a subfolder of it. */
   root: string;
   /** The commit to compare the working tree with. */
   base: string;
+}
+
+/** Runs `parse`, naming the file and revision if it isn't valid. */
+function parsing<T>(where: string, parse: () => T): T {
+  try {
+    return parse();
+  } catch (error) {
+    throw new Error(`Can't parse ${where}`, { cause: error });
+  }
 }
 
 /**
@@ -168,42 +167,21 @@ function bunCooldownAt(root: string): Cooldown {
 }
 
 /**
- * Yarn's cooldown in a project without yarn.lock at the root, or in a
- * subfolder of the repository. npm-check-updates reads .yarnrc.yml only next
- * to the nearest lockfile, up from the root, so it would miss the project's
- * (or read another directory's), and any above the project, which Yarn reads
- * too: read here as it reads them, the nearest .yarnrc.yml that sets it, up
- * from the root to the top of the repository, else ~/.yarnrc.yml. The packages
- * it doesn't apply to are all of theirs together, as Yarn adds them up. It's
- * passed even when unset, so npm-check-updates doesn't look for one of its own.
+ * Yarn's cooldown in a project without yarn.lock at the root.
+ * npm-check-updates reads .yarnrc.yml only next to the nearest lockfile, up
+ * from the root, so it would miss the project's (or read another
+ * directory's): read here as it reads them, the project's .yarnrc.yml, else
+ * ~/.yarnrc.yml. It's passed even when unset, so npm-check-updates doesn't
+ * look for one of its own.
  */
 function yarnCooldownAt(root: string): Cooldown {
-  const { top, folder } = workingTree(root);
-  const yarnrcs = upFrom(folder).map((dir) => inWorkingTree(top, posix.join(dir, YARNRC)));
   let home: string | undefined;
   try {
     home = readFileSync(join(homedir(), YARNRC), "utf8");
   } catch {
     // None, or unreadable: npm-check-updates passes it over too.
   }
-  const cooldown = yarnCooldown(yarnrcs.find(setsAgeGate), home);
-  if (cooldown === undefined) return { minutes: 0, exclude: [] };
-  const exclude = new Set([...cooldown.exclude, ...yarnrcs.flatMap(preapprovedPackages)]);
-  return { ...cooldown, exclude: [...exclude] };
-}
-
-/**
- * The .yarnrc.yml files above a Yarn project, relative to its root: Yarn
- * takes their catalogs too. Not one beside a package.json, which is checked by
- * running there, with that project's exemptions; without one, it only can be
- * from here.
- */
-function yarnrcsAbove(root: string): string[] {
-  const { top, folder } = workingTree(root);
-  return upFrom(folder)
-    .slice(1)
-    .filter((dir) => inWorkingTree(top, posix.join(dir, "package.json")) === undefined)
-    .map((dir) => posix.join(posix.relative(folder, dir), YARNRC));
+  return yarnCooldown(inWorkingTree(root, YARNRC), home) ?? { minutes: 0, exclude: [] };
 }
 
 function outdatedIn(
@@ -317,19 +295,14 @@ async function checkManifest(
   sortFrom(result.notFound, notFound);
 }
 
-/**
- * Checks the catalogs, in CATALOGS' files and the `yarnrcs` above the project,
- * each on its own, so each entry is judged by its own spec.
- */
+/** Checks the catalogs, each on its own, so each entry is judged by its own spec. */
 async function checkCatalogs(
   ncu: Ncu,
   config: Config,
   result: CheckResult,
   { root, base }: CheckOptions,
-  yarnrcs: string[],
 ): Promise<void> {
-  const above = yarnrcs.map((file): (typeof CATALOGS)[number] => [file, catalogSpecs]);
-  for (const [file, specs] of [...CATALOGS, ...above]) {
+  for (const [file, specs] of CATALOGS) {
     const catalog = parsing(file, () => specs(inWorkingTree(root, file)));
     const previousCatalog = parsing(`${file} at ${base}`, () =>
       specs(resolvedAtRevision(root, base, file)),
@@ -488,7 +461,7 @@ export async function check(options: CheckOptions): Promise<CheckResult> {
   ) {
     // Otherwise a project in a subfolder would pass without a check.
     throw new Error(
-      `There's no package.json or ${PNPM_WORKSPACE} in ${root}, now or at ${base}: run latest-or-bust in the folder of the project to check`,
+      `There's no package.json or ${PNPM_WORKSPACE} in ${root}, now or at ${base}: run latest-or-bust in the project's folder`,
     );
   }
   const present = new Set(MARKER_FILES.filter((file) => existsSync(join(root, file))));
@@ -497,13 +470,13 @@ export async function check(options: CheckOptions): Promise<CheckResult> {
   const packageManager = parsing("package.json", () => detectPackageManager(rootManifest, present));
   const isPnpm = packageManager === "pnpm";
   // npm-check-updates reads the others' cooldowns itself, but not Bun's, nor
-  // Yarn's without yarn.lock, or from above the project. Bun's is passed even
-  // when unset: given none, npm-check-updates would take npm's min-release-age
-  // from .npmrc, which Bun doesn't read.
+  // Yarn's without yarn.lock. Bun's is passed even when unset: given none,
+  // npm-check-updates would take npm's min-release-age from .npmrc, which Bun
+  // doesn't read.
   const cooldown =
     packageManager === "bun"
       ? bunCooldownAt(root)
-      : packageManager === "yarn" && (!present.has("yarn.lock") || workingTree(root).folder !== ".")
+      : packageManager === "yarn" && !present.has("yarn.lock")
         ? yarnCooldownAt(root)
         : undefined;
   const patterns = parsing(`the workspace packages in package.json or ${PNPM_WORKSPACE}`, () =>
@@ -530,13 +503,7 @@ export async function check(options: CheckOptions): Promise<CheckResult> {
   try {
     for (const dir of dirs)
       await checkManifest(ncu, config, result, options, posix.join(dir, "package.json"));
-    await checkCatalogs(
-      ncu,
-      config,
-      result,
-      options,
-      packageManager === "yarn" ? yarnrcsAbove(root) : [],
-    );
+    await checkCatalogs(ncu, config, result, options);
     await checkPackageManager(ncu, config, result, options);
     await checkNode(config, result, options);
   } finally {

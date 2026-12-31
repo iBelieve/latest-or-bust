@@ -6,10 +6,10 @@ dependency that isn't the newest release. `src/` is TypeScript, built to
 the tests run the TypeScript directly. See `README.md` for what it checks.
 
 - `src/manifests.ts`: pure functions over file contents (specs, workspace
-  patterns, what changed). `src/project.ts`: which project to check, by the
-  folder the command runs in; its root may be a subfolder of the repository,
-  and every path is relative to it. `src/git.ts`: the base revision and files
-  at it (git runs in the project's root and takes paths relative to that).
+  patterns, what changed). `src/git.ts`: the base revision and files at it.
+  The project's root is the folder the command runs in, which may be a
+  subfolder of the repository; git runs there, and every path is relative to
+  it.
   `src/config.ts`: `latest-or-bust.json`, the exemptions (each needs a
   reason); `schema.json` describes it for editors. `src/ncu.ts`: runs
   npm-check-updates' own command line (so it reads `.npmrc` and the
@@ -19,8 +19,7 @@ the tests run the TypeScript directly. See `README.md` for what it checks.
   change what it does. `src/packageManager.ts`: which package manager a
   project uses, and Bun's cooldown from `bunfig.toml` (npm-check-updates
   reads npm's, pnpm's and Yarn's itself, not Bun's, and Yarn's only next to
-  a lockfile, so Yarn's without `yarn.lock`, or in a subfolder of the
-  repository, is read here too).
+  a lockfile, so Yarn's without `yarn.lock` is read here too).
   `packageManagerField` and `packageManagerPackage` read `packageManager`
   and name the npm package a package manager's releases are (Yarn 2+'s is
   `@yarnpkg/cli-dist`). `src/node.ts`: `.node-version` and `.nvmrc`, judged

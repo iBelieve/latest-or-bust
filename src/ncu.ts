@@ -2,10 +2,10 @@
 // run as its own command line, not through its module API, so it reads the
 // registry settings (.npmrc) and the package manager's release-age cooldown
 // (npm's min-release-age, pnpm's minimumReleaseAge, Yarn's
-// npmMinimalAgeGate; Bun's, and Yarn's without yarn.lock or in a subfolder of
-// the repository, it's given) just as `ncu` does. It's given a config file of
-// its own, so a project's .ncurc can't change what it does:
-// latest-or-bust.json (config.ts) is latest-or-bust's config.
+// npmMinimalAgeGate; Bun's, and Yarn's without yarn.lock, it's given) just as
+// `ncu` does. It's given a config file of its own, so a project's .ncurc
+// can't change what it does: latest-or-bust.json (config.ts) is
+// latest-or-bust's config.
 // That config file, ncurc.mjs, also reports which packages it could look up.
 
 import { spawn } from "node:child_process";
@@ -45,8 +45,7 @@ export interface NcuOptions {
   packageManager: PackageManager;
   /**
    * The package manager's cooldown, for one whose setting npm-check-updates
-   * doesn't read itself (Bun's, and Yarn's without yarn.lock at the root, or
-   * in a subfolder of the repository).
+   * doesn't read itself (Bun's, and Yarn's without yarn.lock at the root).
    */
   cooldown?: Cooldown;
   /**

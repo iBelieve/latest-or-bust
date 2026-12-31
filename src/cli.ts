@@ -5,10 +5,9 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { check, type CheckResult, type Place } from "./check.ts";
 import { CONFIG_FILE, parseConfig } from "./config.ts";
-import { defaultBase, inWorkingTree, resolveCommit, workingTree } from "./git.ts";
+import { defaultBase, inWorkingTree, pathInRepository, resolveCommit } from "./git.ts";
 import { detect } from "./github.ts";
 import { isRecord } from "./manifests.ts";
-import { findProject } from "./project.ts";
 
 const USAGE = `Usage: latest-or-bust [base revision]
 
@@ -20,9 +19,8 @@ package.json, every workspace package's, and the catalogs in
 pnpm-workspace.yaml, .yarnrc.yml or (Bun's) package.json. Works with npm,
 pnpm, Yarn and Bun.
 
-Checks the project it's run in, which can be in a subfolder of the
-repository: the nearest folder with a package.json, or the workspace that one
-is a package of.
+Checks the project in the folder it's run in, which can be a subfolder of the
+repository. Run it at a workspace's root, not in one of its packages.
 
 Checks the package manager too, if the working tree sets or changes the
 root package.json's packageManager, and Node.js, if it sets or changes
@@ -160,18 +158,16 @@ async function main(args: string[]): Promise<boolean> {
     console.error(USAGE);
     return false;
   }
-  const cwd = process.cwd();
-  // The project is found only when it's needed: that reads its manifests, and
-  // a run with nothing to check doesn't depend on those.
-  const promotions = () =>
-    parseConfig(inWorkingTree(findProject(cwd).root, CONFIG_FILE)).promotions;
+  const root = process.cwd();
+  const folder = pathInRepository(root);
   const detected =
-    first === undefined ? detect(workingTree(cwd).top, process.env, promotions) : undefined;
+    first === undefined
+      ? detect(root, process.env, () => parseConfig(inWorkingTree(root, CONFIG_FILE)).promotions)
+      : undefined;
   if (detected !== undefined && "skip" in detected) {
     console.log(detected.skip);
     return true;
   }
-  const { root, folder } = findProject(cwd);
   noteNcurc(root);
   let since: string;
   let base: string;
@@ -183,7 +179,7 @@ async function main(args: string[]): Promise<boolean> {
     base = resolveCommit(root, requested);
     since = requested === base ? base : `${requested} (${base})`;
   }
-  const inFolder = folder === "." ? "" : ` in ${folder}`;
+  const inFolder = folder === "" ? "" : ` in ${folder}`;
   console.log(`Checking dependencies added or changed${inFolder} since ${since}`);
   return report(await check({ root, base }));
 }

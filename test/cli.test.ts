@@ -172,20 +172,26 @@ describe("latest-or-bust", () => {
     assert.match(run.stderr, /exempt it in latest-or-bust\.json with the reason why/);
   });
 
-  it("checks the project in the subfolder it's run in", async () => {
-    const files = { "web/.npmrc": `registry=${registry.url}\n`, "web/package-lock.json": "{}\n" };
-    repo.write({ ...files, "web/package.json": {}, "web/src/index.js": "" });
+  it("checks the project in the folder it's run in, and no other", async () => {
+    repo.write({
+      "package.json": {},
+      "web/.npmrc": `registry=${registry.url}\n`,
+      "web/package-lock.json": "{}\n",
+      "web/package.json": {},
+      "web/src/index.js": "",
+    });
     repo.commit();
     repo.write({ "web/package.json": { dependencies: { foo: "1.0.0" } } });
-    for (const folder of ["web", "web/src"]) {
-      const run = await cli(join(repo.root, folder), ["HEAD"]);
-      assert.equal(run.code, 1);
-      assert.match(run.stdout, /changed in web since HEAD \([0-9a-f]{40}\)\npackage\.json: foo\n/);
-      assert.match(run.stderr, /\n {2}package\.json {2}foo {2}1\.0\.0 → 1\.1\.0\n/);
-    }
+    const web = await cli(join(repo.root, "web"), ["HEAD"]);
+    assert.equal(web.code, 1);
+    assert.match(web.stdout, /changed in web since HEAD \([0-9a-f]{40}\)\npackage\.json: foo\n/);
+    assert.match(web.stderr, /\n {2}package\.json {2}foo {2}1\.0\.0 → 1\.1\.0\n/);
     const top = await cli(repo.root, ["HEAD"]);
-    assert.equal(top.code, 1);
-    assert.match(top.stderr, /run latest-or-bust in the folder of the project to check/);
+    assert.equal(top.code, 0, top.stderr);
+    assert.match(top.stdout, /changed since HEAD .*\nNo dependencies were added or changed/);
+    const src = await cli(join(repo.root, "web/src"), ["HEAD"]);
+    assert.equal(src.code, 1);
+    assert.match(src.stderr, /no package\.json .*web\/src, .*run latest-or-bust in the project's/);
   });
 
   it("checks a subfolder's project from a git hook in a linked worktree", async () => {
@@ -436,7 +442,7 @@ describe("latest-or-bust", () => {
       assert.match(run.stderr, /package\.json {2}foo {2}1\.0\.0 → 1\.1\.0/);
     });
 
-    it("doesn't read latest-or-bust.json or the manifests on a run with nothing to check", async () => {
+    it("doesn't read latest-or-bust.json or package.json on a run with nothing to check", async () => {
       repo.write({ "package.json": "{", "latest-or-bust.json": { future: true } });
       repo.commit();
       const run = await cli(repo.root, [], github("push"));

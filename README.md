@@ -39,8 +39,8 @@ a dependency added or changed since then isn't the newest release, and 0 otherwi
 
 ### In a subfolder of a repository
 
-It checks the project it's run in, which doesn't have to be at the top of the repository. For a
-website in `web/`, beside apps in other languages, run it there:
+It checks the project in the folder it's run in, which doesn't have to be the top of the repository.
+For a website in `web/`, beside apps in other languages, run it there:
 
 ```sh
 cd web && npx latest-or-bust
@@ -48,15 +48,12 @@ cd web && npx latest-or-bust
 
 In a workflow, set the step's `working-directory: web`.
 
-The project's root is the nearest folder, from the one it's run in up to the top of the repository,
-with a `package.json` or a `pnpm-workspace.yaml`. If that's a package of a workspace above it, the
-root is the workspace's, so running it in a package checks the whole workspace (but a package with a
-`pnpm-workspace.yaml` or `workspaces` of its own is a project of its own). What's
-"at the root" below is in that folder: `package.json`, the lockfile, `.node-version` and `.nvmrc`,
-and `latest-or-bust.json` are never read from a folder above it. (Registry and cooldown settings can
-be: without an `.npmrc` or `pnpm-workspace.yaml` in the project, npm-check-updates uses the nearest
-one above.) Files are reported relative to the root. A repository with several projects needs a run
-in each.
+It takes that folder for the project's root, and doesn't look for one above it, so run it at a
+workspace's root, not in one of its packages. What's "at the root" below is in that folder:
+`package.json`, the lockfile, `.node-version` and `.nvmrc`, and `latest-or-bust.json` aren't read
+from a folder above it. (Registry and cooldown settings can be: without an `.npmrc` or
+`pnpm-workspace.yaml` in the project, npm-check-updates uses the nearest one above.) Files are
+reported relative to the root. A repository with several projects needs a run in each.
 
 A commit that moves a project to another folder adds every one of its dependencies there, so they
 all have to be the newest release (or exempt).
@@ -124,9 +121,8 @@ Outside GitHub Actions, it always compares with the base revision, or where `HEA
   dependency in more than one is checked in each (and the report names the section).
   `peerDependencies` are left out, since they're deliberately wide ranges rather than what gets
   installed.
-- Catalogs, default and named: pnpm's in `pnpm-workspace.yaml`, Yarn's in `.yarnrc.yml` (and for a
-  Yarn project in a subfolder, in one above it that has no `package.json` beside it), and Bun's in
-  the root `package.json` (at the top level or in `workspaces`).
+- Catalogs, default and named: pnpm's in `pnpm-workspace.yaml`, Yarn's in `.yarnrc.yml`, and Bun's
+  in the root `package.json` (at the top level or in `workspaces`).
 
 - The package manager in the root `package.json`'s `packageManager` (`"pnpm@12.21.0"`, with or
   without Corepack's `+sha512.…` hash), against the newest release of its npm package (`pnpm`,
@@ -151,9 +147,8 @@ release your package manager won't install yet:
   global config. pnpm 11 and later wait a day when nothing sets it, and so does latest-or-bust,
   leaving out what `minimumReleaseAgeExclude` names. pnpm's version comes from `packageManager` in
   `package.json`, else `pnpm --version`.
-- Yarn: `npmMinimalAgeGate` in the root `.yarnrc.yml`, or the nearest one above it in the repository
-  that sets it, or in your home directory, leaving out what `npmPreapprovedPackages` names in them
-  (Yarn 4.10 and later; Yarn 1 has none)
+- Yarn: `npmMinimalAgeGate` in the root `.yarnrc.yml`, or in your home directory, leaving out what
+  `npmPreapprovedPackages` names (Yarn 4.10 and later; Yarn 1 has none)
 - Bun: `minimumReleaseAge` and `minimumReleaseAgeExcludes` in `bunfig.toml`'s `[install]`, or in
   the global `.bunfig.toml` (in `$XDG_CONFIG_HOME`, else your home directory)
 

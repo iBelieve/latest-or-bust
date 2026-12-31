@@ -6,17 +6,6 @@
 import { posix } from "node:path";
 import { parse } from "yaml";
 
-export const PNPM_WORKSPACE = "pnpm-workspace.yaml";
-
-/** Runs `read`, which parses a file, naming the file and revision if it isn't valid. */
-export function parsing<T>(where: string, read: () => T): T {
-  try {
-    return read();
-  } catch (error) {
-    throw new Error(`Can't parse ${where}`, { cause: error });
-  }
-}
-
 /** Dependency name to version spec. */
 export type Specs = Map<string, string>;
 
@@ -132,7 +121,7 @@ export function workspacePatterns(
 ): string[] {
   const workspaces = parseManifest(rootManifest)["workspaces"];
   return [
-    ...strings(parseWorkspace(pnpmWorkspace)["packages"], `${PNPM_WORKSPACE}'s packages`),
+    ...strings(parseWorkspace(pnpmWorkspace)["packages"], "pnpm-workspace.yaml's packages"),
     ...strings(
       isRecord(workspaces) ? workspaces["packages"] : workspaces,
       "package.json's workspaces",

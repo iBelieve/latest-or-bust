@@ -1,7 +1,7 @@
 // Which package manager a project uses, and the release-age cooldown of one
 // whose setting npm-check-updates doesn't read itself (Bun's, and Yarn's
-// without yarn.lock or from above the project). Pure functions over file
-// contents and names, so the tests need no files.
+// without yarn.lock). Pure functions over file contents and names, so the
+// tests need no files.
 
 import { parse } from "smol-toml";
 import { parse as parseYaml } from "yaml";
@@ -130,29 +130,6 @@ function gateMinutes(gate: unknown): number | undefined {
   return minutes > 0 ? minutes : undefined;
 }
 
-// A .yarnrc.yml's settings; none without one, or for one that isn't YAML.
-function yarnSettings(yarnrc: string | undefined): Record<string, unknown> {
-  try {
-    const config: unknown = yarnrc === undefined ? undefined : parseYaml(yarnrc);
-    return isRecord(config) ? config : {};
-  } catch {
-    return {};
-  }
-}
-
-/** Whether a .yarnrc.yml sets npmMinimalAgeGate at all, be it to 0 for no cooldown. */
-export function setsAgeGate(yarnrc: string | undefined): boolean {
-  return yarnSettings(yarnrc)["npmMinimalAgeGate"] !== undefined;
-}
-
-/** A .yarnrc.yml's npmPreapprovedPackages: names or globs npmMinimalAgeGate doesn't apply to. */
-export function preapprovedPackages(yarnrc: string | undefined): string[] {
-  const preapproved = yarnSettings(yarnrc)["npmPreapprovedPackages"];
-  return Array.isArray(preapproved)
-    ? preapproved.filter((name): name is string => typeof name === "string")
-    : [];
-}
-
 /**
  * Yarn's release-age cooldown, from .yarnrc.yml files, the project's first
  * and then the home directory's, read as npm-check-updates reads them next to
@@ -163,9 +140,20 @@ export function preapprovedPackages(yarnrc: string | undefined): string[] {
  */
 export function yarnCooldown(...yarnrcs: (string | undefined)[]): Cooldown | undefined {
   for (const yarnrc of yarnrcs) {
-    const minutes = gateMinutes(yarnSettings(yarnrc)["npmMinimalAgeGate"]);
+    let config: unknown;
+    try {
+      config = yarnrc === undefined ? undefined : parseYaml(yarnrc);
+    } catch {
+      continue;
+    }
+    if (!isRecord(config)) continue;
+    const minutes = gateMinutes(config["npmMinimalAgeGate"]);
     if (minutes === undefined) continue;
-    return { minutes, exclude: preapprovedPackages(yarnrc), globs: true };
+    const preapproved = config["npmPreapprovedPackages"];
+    const exclude = Array.isArray(preapproved)
+      ? preapproved.filter((name): name is string => typeof name === "string")
+      : [];
+    return { minutes, exclude, globs: true };
   }
   return undefined;
 }

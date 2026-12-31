@@ -1,7 +1,7 @@
-// The git side: the working tree, the base revision to compare with, and files
-// at that revision or in the working tree. `root` is the project's root, which
-// may be a subfolder of the repository, and paths are relative to it: git runs
-// there, and takes them (and gives them back) that way.
+// The git side: the base revision to compare with, and files at that revision
+// or in the working tree. `root` is the project's root, which may be a
+// subfolder of the repository, and paths are relative to it: git runs there,
+// and takes them (and gives them back) that way.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -36,13 +36,12 @@ function tryGit(cwd: string, args: string[]): string | undefined {
   return result.status === 0 ? result.stdout.replace(/\r?\n$/, "") : undefined;
 }
 
-/** The top of the working tree that `cwd` is in, and `cwd` relative to it ("." for the top), with forward slashes. */
-export function workingTree(cwd: string): { top: string; folder: string } {
-  const top = tryGit(cwd, ["rev-parse", "--show-toplevel"]);
-  if (top === undefined) throw new Error(`${cwd} isn't in a git repository`);
-  // "web/src/", or nothing at the top.
-  const prefix = tryGit(cwd, ["rev-parse", "--show-prefix"]) ?? "";
-  return { top, folder: prefix === "" ? "." : prefix.replace(/\/$/, "") };
+/** `folder`'s path in its repository, with forward slashes; "" for the top. */
+export function pathInRepository(folder: string): string {
+  // "web/", or nothing at the top.
+  const prefix = tryGit(folder, ["rev-parse", "--show-prefix"]);
+  if (prefix === undefined) throw new Error(`${folder} isn't in a git repository`);
+  return prefix.replace(/\/$/, "");
 }
 
 /** Resolves `revision` to a commit, or fails: an unknown base must not make every dependency look new. */

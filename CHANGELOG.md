@@ -5,14 +5,12 @@ it's below 1.0, a minor version may change behaviour.
 
 ## Unreleased
 
-- Checks a project in a subfolder of its repository, such as a website in `web/`, when it's run
-  there: its `package.json`, workspace packages, lockfile, `.node-version`, `.nvmrc` and
-  `latest-or-bust.json` are the ones in that folder, compared with the same files at the base.
-  Before, it only ever read those at the top of the repository. The project is the nearest folder
-  up from the current one with a `package.json` or `pnpm-workspace.yaml`, or the workspace that one
-  is a package of, so nothing changes for a project at the top, or when it's run in one of its
-  workspace packages. Run in a folder with a `package.json` of its own that isn't in the workspace
-  above it, it now checks that folder instead of the top.
+- Checks the project in the folder it's run in, rather than the one at the top of the repository, so
+  it works for one in a subfolder, such as a website in `web/`: its `package.json`, workspace
+  packages, lockfile, `.node-version`, `.nvmrc` and `latest-or-bust.json` are the ones in that
+  folder, compared with the same files at the base. Nothing changes when it's run at the top. If you
+  run it in a folder below the project's root, such as one of its workspace packages, run it at the
+  root instead: it no longer finds that itself.
 - A `package.json`, `pnpm-workspace.yaml` or `.yarnrc.yml` that's a symbolic link is compared by what
   the file it links to said at the base. Before, a linked `package.json` was an error, and every
   entry of a linked file's catalogs counted as new.
