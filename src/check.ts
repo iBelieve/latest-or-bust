@@ -19,6 +19,7 @@ import {
   manifestCatalogSpecs,
   manifestSpecs,
   matchWorkspaces,
+  reachesOutside,
   workspacePatterns,
   type Section,
   type Specs,
@@ -134,7 +135,7 @@ export interface CheckResult {
 }
 
 interface CheckOptions {
-  /** The repository root. */
+  /** The project's root, where the command runs: the top of the repository, or a subfolder of it. */
   root: string;
   /** The commit to compare the working tree with. */
   base: string;
@@ -258,7 +259,8 @@ async function checkManifest(
   { root, base }: CheckOptions,
   manifest: string,
 ): Promise<void> {
-  const [text, previousText] = [inWorkingTree(root, manifest), atRevision(root, base, manifest)];
+  const text = inWorkingTree(root, manifest);
+  const previousText = resolvedAtRevision(root, base, manifest);
   const current = parsing(manifest, () => manifestSpecs(text));
   const previous = parsing(`${manifest} at ${base}`, () => manifestSpecs(previousText));
   // A name in more than one section is reported with the section it's in.
@@ -303,7 +305,7 @@ async function checkCatalogs(
   for (const [file, specs] of CATALOGS) {
     const catalog = parsing(file, () => specs(inWorkingTree(root, file)));
     const previousCatalog = parsing(`${file} at ${base}`, () =>
-      specs(atRevision(root, base, file)),
+      specs(resolvedAtRevision(root, base, file)),
     );
     const catalogNames = changedNames(previousCatalog, catalog);
     if (catalogNames.length === 0) continue;
@@ -338,7 +340,7 @@ async function checkPackageManager(
     packageManagerField(inWorkingTree(root, "package.json")),
   );
   const previous = parsing(`package.json at ${base}`, () =>
-    packageManagerField(atRevision(root, base, "package.json")),
+    packageManagerField(resolvedAtRevision(root, base, "package.json")),
   );
   // Corepack's hash isn't the version: a change to it alone changes nothing here.
   if (
@@ -443,7 +445,8 @@ async function checkNode(
 export async function check(options: CheckOptions): Promise<CheckResult> {
   const { root, base } = options;
   const result: CheckResult = { checked: new Map(), exempted: [], outdated: [], notFound: [] };
-  const before = (path: string) => atRevision(root, base, path);
+  // Through symbolic links, as the working tree is read.
+  const before = (path: string) => resolvedAtRevision(root, base, path);
   const now = (path: string) => inWorkingTree(root, path);
   const config = parseConfig(now(CONFIG_FILE));
 
@@ -456,9 +459,9 @@ export async function check(options: CheckOptions): Promise<CheckResult> {
     previousWorkspace === undefined &&
     before("package.json") === undefined
   ) {
-    // Otherwise a project in a subdirectory would pass without a check.
+    // Otherwise a project in a subfolder would pass without a check.
     throw new Error(
-      `There's no package.json or ${PNPM_WORKSPACE} at the repository root (${root}), or at ${base}: latest-or-bust checks the project there`,
+      `There's no package.json or ${PNPM_WORKSPACE} in ${root}, now or at ${base}: run latest-or-bust in the project's folder`,
     );
   }
   const present = new Set(MARKER_FILES.filter((file) => existsSync(join(root, file))));
@@ -479,7 +482,10 @@ export async function check(options: CheckOptions): Promise<CheckResult> {
   const patterns = parsing(`the workspace packages in package.json or ${PNPM_WORKSPACE}`, () =>
     workspacePatterns(rootManifest, workspace),
   );
-  const dirs = [".", ...matchWorkspaces(patterns, packageDirectories(root))];
+  const dirs = [
+    ".",
+    ...matchWorkspaces(patterns, packageDirectories(root, reachesOutside(patterns))),
+  ];
   let pnpmConfigHome: string | undefined;
   let ncuOptions: Promise<NcuOptions> | undefined;
   const ncu: Ncu = () =>

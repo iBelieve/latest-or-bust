@@ -5,6 +5,16 @@ it's below 1.0, a minor version may change behaviour.
 
 ## Unreleased
 
+- Checks the project in the folder it's run in, rather than the one at the top of the repository, so
+  it works for one in a subfolder, such as a website in `web/`: its `package.json`, workspace
+  packages, lockfile, `.node-version`, `.nvmrc` and `latest-or-bust.json` are the ones in that
+  folder, compared with the same files at the base. Nothing changes when it's run at the top. If you
+  run it in a folder below the project's root, such as one of its workspace packages, run it at the
+  root instead: it no longer finds that itself.
+- A `package.json`, `pnpm-workspace.yaml` or `.yarnrc.yml` that's a symbolic link is compared by what
+  the file it links to said at the base. Before, a linked `package.json` was an error, and every
+  entry of a linked file's catalogs counted as new.
+
 ## 0.3.0
 
 Checks the package manager and Node.js versions too, and can pass pull requests that promote one

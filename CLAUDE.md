@@ -7,6 +7,9 @@ the tests run the TypeScript directly. See `README.md` for what it checks.
 
 - `src/manifests.ts`: pure functions over file contents (specs, workspace
   patterns, what changed). `src/git.ts`: the base revision and files at it.
+  The project's root is the folder the command runs in, which may be a
+  subfolder of the repository; git runs there, and every path is relative to
+  it.
   `src/config.ts`: `latest-or-bust.json`, the exemptions (each needs a
   reason); `schema.json` describes it for editors. `src/ncu.ts`: runs
   npm-check-updates' own command line (so it reads `.npmrc` and the

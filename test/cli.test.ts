@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
@@ -170,6 +170,66 @@ describe("latest-or-bust", () => {
       /Not the newest release:\n {2}package\.json {2}foo {2}\^1\.0\.0 → \^1\.1\.0\n/,
     );
     assert.match(run.stderr, /exempt it in latest-or-bust\.json with the reason why/);
+  });
+
+  it("checks the project in the folder it's run in, and no other", async () => {
+    repo.write({
+      "package.json": {},
+      "web/.npmrc": `registry=${registry.url}\n`,
+      "web/package-lock.json": "{}\n",
+      "web/package.json": {},
+      "web/src/index.js": "",
+    });
+    repo.commit();
+    repo.write({ "web/package.json": { dependencies: { foo: "1.0.0" } } });
+    const web = await cli(join(repo.root, "web"), ["HEAD"]);
+    assert.equal(web.code, 1);
+    assert.match(web.stdout, /changed in web since HEAD \([0-9a-f]{40}\)\npackage\.json: foo\n/);
+    assert.match(web.stderr, /\n {2}package\.json {2}foo {2}1\.0\.0 → 1\.1\.0\n/);
+    const top = await cli(repo.root, ["HEAD"]);
+    assert.equal(top.code, 0, top.stderr);
+    assert.match(top.stdout, /changed since HEAD .*\nNo dependencies were added or changed/);
+    const src = await cli(join(repo.root, "web/src"), ["HEAD"]);
+    assert.equal(src.code, 1);
+    assert.match(src.stderr, /no package\.json .*web\/src, .*run latest-or-bust in the project's/);
+  });
+
+  it("checks a subfolder's project from a git hook in a linked worktree", async () => {
+    repo.write({
+      "package.json": { dependencies: { foo: "1.0.0" } },
+      "web/.npmrc": `registry=${registry.url}\n`,
+      "web/package.json": {},
+    });
+    repo.commit();
+    const worktree = join(repo.root, "linked");
+    repo.git("worktree", "add", "--quiet", "-b", "linked", worktree);
+    writeFileSync(
+      join(worktree, "web/package.json"),
+      JSON.stringify({ dependencies: { foo: "1.0.0" } }),
+    );
+    // As git runs a hook there: compared with the top's package.json, foo would look unchanged.
+    const run = await cli(join(worktree, "web"), ["HEAD"], {
+      GIT_DIR: join(repo.root, ".git/worktrees/linked"),
+    });
+    assert.equal(run.code, 1, run.stderr);
+    assert.match(run.stdout, /changed in web since HEAD/);
+    assert.match(run.stderr, /\n {2}package\.json {2}foo {2}1\.0\.0 → 1\.1\.0\n/);
+  });
+
+  it("checks a working tree whose repository only GIT_DIR names", async () => {
+    repo.write({ ".npmrc": `registry=${registry.url}\n`, "package.json": {} });
+    repo.commit();
+    const elsewhere = mkdtempSync(join(tmpdir(), "latest-or-bust-git-"));
+    try {
+      const gitDir = join(elsewhere, "repository");
+      renameSync(join(repo.root, ".git"), gitDir);
+      repo.write({ "package.json": { dependencies: { foo: "1.0.0" } } });
+      const run = await cli(repo.root, ["HEAD"], { GIT_DIR: gitDir });
+      assert.equal(run.code, 1);
+      assert.match(run.stderr, /\n {2}package\.json {2}foo {2}1\.0\.0 → 1\.1\.0\n/);
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
   });
 
   it("names the section of a dependency that's in more than one", async () => {
@@ -398,8 +458,8 @@ describe("latest-or-bust", () => {
       assert.match(run.stderr, /package\.json {2}foo {2}1\.0\.0 → 1\.1\.0/);
     });
 
-    it("doesn't read latest-or-bust.json on a run with nothing to check", async () => {
-      repo.write({ "package.json": {}, "latest-or-bust.json": { future: true } });
+    it("doesn't read latest-or-bust.json or package.json on a run with nothing to check", async () => {
+      repo.write({ "package.json": "{", "latest-or-bust.json": { future: true } });
       repo.commit();
       const run = await cli(repo.root, [], github("push"));
       assert.equal(run.code, 0, run.stderr);

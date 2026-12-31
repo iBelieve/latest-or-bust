@@ -37,6 +37,32 @@ It compares the working tree with the base revision, which defaults to where `HE
 `origin`'s default branch (`origin/HEAD`, else `origin/main` or `origin/master`). It exits with 1 if
 a dependency added or changed since then isn't the newest release, and 0 otherwise.
 
+### In a subfolder of a repository
+
+It checks the project in the folder it's run in, which doesn't have to be the top of the repository.
+For a website in `web/`, beside apps in other languages, run it there:
+
+```sh
+cd web && npx latest-or-bust
+```
+
+In a workflow, set the step's `working-directory: web`.
+
+It takes that folder for the project's root, and doesn't look for one above it, so run it at a
+workspace's root, not in one of its packages. What's "at the root" below is in that folder:
+`package.json`, the lockfile, `.node-version` and `.nvmrc`, and `latest-or-bust.json` aren't read
+from a folder above it. (Registry and cooldown settings can be: without an `.npmrc` or
+`pnpm-workspace.yaml` in the project, npm-check-updates uses the nearest one above.) Files are
+reported relative to the root. A repository with several projects needs a run in each.
+
+Yarn also reads the `.yarnrc.yml` files above a project, but latest-or-bust doesn't. If one of them
+sets `npmMinimalAgeGate`, `npmPreapprovedPackages` or `npmScopes`, set them in the project's own
+`.yarnrc.yml` too, or it can ask for a release Yarn won't install yet, or not find a package. A
+catalog up there isn't checked.
+
+A commit that moves a project to another folder adds every one of its dependencies there, so they
+all have to be the newest release (or exempt).
+
 ### In GitHub Actions
 
 Run it with no arguments in a workflow that runs on pull requests, and it works out what to compare
@@ -162,7 +188,7 @@ named (`engines`, which is a range of the versions a package supports, `devEngin
 ## Holding a dependency back
 
 To keep a dependency on an older version on purpose, exempt it in `latest-or-bust.json` at the
-repository root, with the reason why. Every exemption needs a reason, and applies in every package
+project's root, with the reason why. Every exemption needs a reason, and applies in every package
 and catalog:
 
 ```json

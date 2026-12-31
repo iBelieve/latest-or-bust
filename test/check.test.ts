@@ -142,7 +142,7 @@ function bareProject(manifest: object, files: Record<string, string> = {}): void
   repo.write({ ".npmrc": `registry=${registry.url}\n`, ...files, "package.json": manifest });
 }
 
-const run = (base: string): Promise<CheckResult> => check({ root: repo.root, base });
+const run = (base: string, root = repo.root): Promise<CheckResult> => check({ root, base });
 
 /**
  * `run`, with a throwaway home directory: Yarn's user .yarnrc.yml is
@@ -189,6 +189,27 @@ const pnpmManaging = (field?: string, files: Record<string, string | object> = {
     "package.json": field === undefined ? {} : { packageManager: field },
     ...files,
   });
+
+/** Runs the check on the project in web/. */
+const runInWeb = (base: string): Promise<CheckResult> => run(base, join(repo.root, "web"));
+
+/** A pnpm project in web/, beside an npm one at the top whose files mustn't be read. */
+function webProject(files: Record<string, string | object>): void {
+  repo.write({
+    "package.json": { packageManager: "npm@1.0.0", dependencies: { foo: "1.0.0" } },
+    "package-lock.json": "{}\n",
+    "latest-or-bust.json": { exempt: { foo: { reason: "only at the top" } } },
+    ".nvmrc": "18\n",
+    "web/.npmrc": `registry=${registry.url}\n`,
+    "web/pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+    "web/pnpm-workspace.yaml":
+      "minimumReleaseAge: 1440\npackages: [packages/*]\ncatalog:\n  baz: 3.0.0\n",
+    "web/package.json": { packageManager: "pnpm@12.20.0", dependencies: { foo: "1.0.0" } },
+    "web/packages/a/package.json": {},
+    "web/.nvmrc": "24\n",
+    ...files,
+  });
+}
 
 describe("check", () => {
   it("passes, without asking the registry, when no dependency changed", async () => {
@@ -701,13 +722,115 @@ describe("check", () => {
     assert.deepEqual(JSON.parse(readFileSync(join(repo.root, "package.json"), "utf8")), manifest);
   });
 
+  describe("in a subfolder of the repository", () => {
+    it("compares the project's own files, not those at the top, with the base", async () => {
+      webProject({});
+      const base = repo.commit();
+      assert.equal((await runInWeb(base)).checked.size, 0);
+      webProject({
+        "package.json": { dependencies: { baz: "1.0.0" } },
+        ".nvmrc": "20\n",
+        "apps/package.json": { dependencies: { baz: "1.0.0" } },
+      });
+      assert.equal((await runInWeb(base)).checked.size, 0);
+    });
+
+    it("checks the project's package.json, workspace, catalogs, package manager and Node.js", async () => {
+      webProject({});
+      const base = repo.commit();
+      webProject({
+        "web/pnpm-workspace.yaml":
+          'minimumReleaseAge: 1440\npackages: [packages/*]\ncatalog:\n  baz: 3.0.0\n  "@scope/bar": 1.0.0\n',
+        "web/package.json": { packageManager: "pnpm@12.19.0", dependencies: { foo: "1.1.0" } },
+        "web/packages/a/package.json": { dependencies: { foo: "1.0.0" } },
+        "web/.nvmrc": "22\n",
+      });
+      const result = await runInWeb(base);
+      // foo 1.3.0 and pnpm 12.21.0 are in the cooldown web/pnpm-workspace.yaml sets.
+      assert.deepEqual(outdated(result), [
+        "package.json foo 1.1.0 → 1.2.0",
+        "packages/a/package.json foo 1.0.0 → 1.2.0",
+        "pnpm-workspace.yaml @scope/bar 1.0.0 → 2.0.0",
+        "package.json pnpm pnpm@12.19.0 → pnpm@12.20.0",
+        ".nvmrc node 22 → 26",
+      ]);
+      assert.deepEqual(result.exempted, []);
+    });
+
+    it("takes its exemptions from the project's latest-or-bust.json", async () => {
+      webProject({ "web/latest-or-bust.json": { exempt: { foo: { reason: "in web" } } } });
+      const base = repo.commit();
+      repo.write({ "web/package.json": { dependencies: { foo: "1.1.0" } } });
+      const result = await runInWeb(base);
+      assert.deepEqual(result.exempted, [{ file: "package.json", name: "foo", reason: "in web" }]);
+      assert.deepEqual(result.outdated, []);
+    });
+
+    it("compares linked manifests and catalogs by what the files they link to say", async () => {
+      const files = {
+        "shared.json": { dependencies: { foo: "1.0.0" } },
+        "shared.yaml": "minimumReleaseAge: 1440\ncatalog:\n  foo: 1.0.0\n",
+        "web/.npmrc": `registry=${registry.url}\n`,
+      };
+      repo.write(files);
+      symlinkSync("../shared.json", join(repo.root, "web/package.json"));
+      symlinkSync("../shared.yaml", join(repo.root, "web/pnpm-workspace.yaml"));
+      const base = repo.commit();
+      assert.equal((await runInWeb(base)).checked.size, 0);
+      repo.write({ "shared.json": { dependencies: { foo: "1.1.0" } } });
+      assert.deepEqual(outdated(await runInWeb(base)), ["package.json foo 1.1.0 → 1.2.0"]);
+    });
+
+    it("checks workspace packages outside the project's folder", async () => {
+      const workspace = {
+        "web/pnpm-workspace.yaml": "minimumReleaseAge: 1440\npackages: [packages/*, ../shared]\n",
+      };
+      webProject({ ...workspace, "shared/package.json": {}, "other/package.json": {} });
+      const base = repo.commit();
+      const manifest = { dependencies: { foo: "1.1.0" } };
+      repo.write({
+        "shared/package.json": manifest,
+        "other/package.json": manifest,
+        "web/packages/a/package.json": manifest,
+      });
+      assert.deepEqual(outdated(await runInWeb(base)), [
+        "../shared/package.json foo 1.1.0 → 1.2.0",
+        "packages/a/package.json foo 1.1.0 → 1.2.0",
+      ]);
+    });
+
+    it("checks the package in the folder above when it's a workspace package", async () => {
+      webProject({
+        "web/pnpm-workspace.yaml": 'minimumReleaseAge: 1440\npackages: [".", ".."]\n',
+        "package.json": {},
+      });
+      const base = repo.commit();
+      repo.write({ "package.json": { dependencies: { foo: "1.1.0" } } });
+      assert.deepEqual(outdated(await runInWeb(base)), ["../package.json foo 1.1.0 → 1.2.0"]);
+    });
+
+    it("follows a version file linked to the one at the top", async () => {
+      webProject({});
+      rmSync(join(repo.root, "web/.nvmrc"));
+      symlinkSync("../.nvmrc", join(repo.root, "web/.nvmrc"));
+      symlinkSync("../../outside", join(repo.root, "web/outside"));
+      const base = repo.commit();
+      assert.equal((await runInWeb(base)).checked.size, 0);
+      const web = join(repo.root, "web");
+      assert.equal(resolvedAtRevision(web, base, ".nvmrc"), "18\n");
+      assert.equal(resolvedAtRevision(web, base, "outside"), undefined);
+      repo.write({ ".nvmrc": "22\n" });
+      assert.deepEqual(outdated(await runInWeb(base)), [".nvmrc node 22 → 26"]);
+    });
+  });
+
   it("fails when the root has no package.json or pnpm-workspace.yaml", async () => {
     repo.write({ "web/package.json": { dependencies: {} } });
     const base = repo.commit();
     repo.write({ "web/package.json": { dependencies: { foo: "1.0.0" } } });
     await assert.rejects(
       run(base),
-      /no package\.json or pnpm-workspace\.yaml at the repository root/,
+      /no package\.json or pnpm-workspace\.yaml in .*: run latest-or-bust in the project's folder/,
     );
   });
 

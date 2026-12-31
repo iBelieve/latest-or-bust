@@ -5,7 +5,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { check, type CheckResult, type Place } from "./check.ts";
 import { CONFIG_FILE, parseConfig } from "./config.ts";
-import { defaultBase, inWorkingTree, repositoryRoot, resolveCommit } from "./git.ts";
+import { defaultBase, inWorkingTree, pathInRepository, resolveCommit } from "./git.ts";
 import { detect } from "./github.ts";
 import { isRecord } from "./manifests.ts";
 
@@ -18,6 +18,9 @@ minimumReleaseAge, a day by default since pnpm 11). Checks the root
 package.json, every workspace package's, and the catalogs in
 pnpm-workspace.yaml, .yarnrc.yml or (Bun's) package.json. Works with npm,
 pnpm, Yarn and Bun.
+
+Checks the project in the folder it's run in, which can be a subfolder of the
+repository. Run it at a workspace's root, not in one of its packages.
 
 Checks the package manager too, if the working tree sets or changes the
 root package.json's packageManager, and Node.js, if it sets or changes
@@ -33,7 +36,7 @@ latest-or-bust.json lists as "promotions" (develop into master, say). Pass a
 base revision to check against it regardless.
 
 To hold a dependency back on purpose, exempt it in latest-or-bust.json at the
-repository root, with the reason why:
+project's root, with the reason why:
 
   { "exempt": { "foo": { "reason": "foo 3 drops Node.js 22", "allow": "minor" } } }
 
@@ -131,6 +134,16 @@ function describe(error: unknown): string {
   return error.cause === undefined ? error.message : `${error.message}: ${describe(error.cause)}`;
 }
 
+/** Says so if the project has npm-check-updates config, which isn't read. */
+function noteNcurc(root: string): void {
+  const ncurc = readdirSync(root).filter((file) => /^\.ncurc(\.[a-z]+)?$/.test(file));
+  if (ncurc.length > 0) {
+    console.error(
+      `Note: latest-or-bust doesn't read ${ncurc.join(", ")}; it takes its exemptions from ${CONFIG_FILE}.`,
+    );
+  }
+}
+
 async function main(args: string[]): Promise<boolean> {
   const [first, ...rest] = args;
   if (first === "-h" || first === "--help") {
@@ -145,7 +158,8 @@ async function main(args: string[]): Promise<boolean> {
     console.error(USAGE);
     return false;
   }
-  const root = repositoryRoot(process.cwd());
+  const root = process.cwd();
+  const folder = pathInRepository(root);
   const detected =
     first === undefined
       ? detect(root, process.env, () => parseConfig(inWorkingTree(root, CONFIG_FILE)).promotions)
@@ -154,12 +168,7 @@ async function main(args: string[]): Promise<boolean> {
     console.log(detected.skip);
     return true;
   }
-  const ncurc = readdirSync(root).filter((file) => /^\.ncurc(\.[a-z]+)?$/.test(file));
-  if (ncurc.length > 0) {
-    console.error(
-      `Note: latest-or-bust doesn't read ${ncurc.join(", ")}; it takes its exemptions from ${CONFIG_FILE}.`,
-    );
-  }
+  noteNcurc(root);
   let since: string;
   let base: string;
   if (detected !== undefined) {
@@ -170,7 +179,8 @@ async function main(args: string[]): Promise<boolean> {
     base = resolveCommit(root, requested);
     since = requested === base ? base : `${requested} (${base})`;
   }
-  console.log(`Checking dependencies added or changed since ${since}`);
+  const inFolder = folder === "" ? "" : ` in ${folder}`;
+  console.log(`Checking dependencies added or changed${inFolder} since ${since}`);
   return report(await check({ root, base }));
 }
 

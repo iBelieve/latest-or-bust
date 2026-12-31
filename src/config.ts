@@ -1,4 +1,4 @@
-// latest-or-bust.json, at the repository root: the dependencies held back on
+// latest-or-bust.json, at the project's root: the dependencies held back on
 // purpose, each with the reason why. latest-or-bust reads no other tool's
 // config (not npm-check-updates' .ncurc), so what it checks doesn't depend on
 // how it finds the newest release.
