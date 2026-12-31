@@ -55,6 +55,11 @@ from a folder above it. (Registry and cooldown settings can be: without an `.npm
 `pnpm-workspace.yaml` in the project, npm-check-updates uses the nearest one above.) Files are
 reported relative to the root. A repository with several projects needs a run in each.
 
+Yarn also reads the `.yarnrc.yml` files above a project, but latest-or-bust doesn't. If one of them
+sets `npmMinimalAgeGate`, `npmPreapprovedPackages` or `npmScopes`, set them in the project's own
+`.yarnrc.yml` too, or it can ask for a release Yarn won't install yet, or not find a package. A
+catalog up there isn't checked.
+
 A commit that moves a project to another folder adds every one of its dependencies there, so they
 all have to be the newest release (or exempt).
 

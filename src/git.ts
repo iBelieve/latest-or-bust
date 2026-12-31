@@ -7,28 +7,48 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 
+/** The repository git finds from `cwd` with `env`, or undefined if there's none. */
+function gitDirectory(cwd: string, env: NodeJS.ProcessEnv): string | undefined {
+  const args = ["rev-parse", "--absolute-git-dir"];
+  const result = spawnSync("git", args, { cwd, env, encoding: "utf8" });
+  return result.status === 0 ? result.stdout : undefined;
+}
+
+/** What gitEnvironment worked out, by folder, so a run asks git only once. */
+const environments = new Map<string, NodeJS.ProcessEnv>();
+
 /**
- * The environment git runs in. In a linked worktree, git gives its hooks a
- * GIT_DIR, and with that but no GIT_WORK_TREE it takes the folder it runs in
- * for the top of the working tree, so a subfolder's files would be compared
- * with the top's. Left out, git finds both from the folder.
+ * The environment git runs in, in `cwd`. In a linked worktree, git gives its
+ * hooks a GIT_DIR, and with that but no GIT_WORK_TREE it takes the folder it
+ * runs in for the top of the working tree, so a subfolder's files would be
+ * compared with the top's. Left out, git finds both from the folder. It's
+ * kept when git wouldn't find the repository it names that way (a working
+ * tree without a .git, whose repository is elsewhere).
  */
-function gitEnvironment(): NodeJS.ProcessEnv {
+function gitEnvironment(cwd: string): NodeJS.ProcessEnv {
   const { GIT_DIR: dir, ...rest } = process.env;
-  return dir === undefined || rest["GIT_WORK_TREE"] !== undefined ? process.env : rest;
+  if (dir === undefined || rest["GIT_WORK_TREE"] !== undefined) return process.env;
+  let env = environments.get(cwd);
+  if (env === undefined) {
+    // Undefined if GIT_DIR is relative to another folder (".git", from the top).
+    const named = gitDirectory(cwd, process.env);
+    env = named === undefined || named === gitDirectory(cwd, rest) ? rest : process.env;
+    environments.set(cwd, env);
+  }
+  return env;
 }
 
 function git(cwd: string, args: string[]): string {
   return execFileSync("git", args, {
     cwd,
-    env: gitEnvironment(),
+    env: gitEnvironment(cwd),
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   });
 }
 
 function tryGit(cwd: string, args: string[]): string | undefined {
-  const result = spawnSync("git", args, { cwd, env: gitEnvironment(), encoding: "utf8" });
+  const result = spawnSync("git", args, { cwd, env: gitEnvironment(cwd), encoding: "utf8" });
   // Git didn't run at all (it isn't installed, say): that's no answer, so
   // don't pass it off as "not a repository" or "no such revision".
   if (result.error !== undefined) throw result.error;
@@ -93,7 +113,7 @@ export function ensureCommit(root: string, commit: string): void {
   if (tryGit(root, ["cat-file", "-e", `${commit}^{commit}`]) !== undefined) return;
   const fetch = spawnSync("git", ["fetch", "--quiet", "--no-tags", "--depth=1", "origin", commit], {
     cwd: root,
-    env: gitEnvironment(),
+    env: gitEnvironment(root),
     encoding: "utf8",
   });
   if (fetch.error !== undefined) throw fetch.error;

@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
@@ -214,6 +214,22 @@ describe("latest-or-bust", () => {
     assert.equal(run.code, 1, run.stderr);
     assert.match(run.stdout, /changed in web since HEAD/);
     assert.match(run.stderr, /\n {2}package\.json {2}foo {2}1\.0\.0 → 1\.1\.0\n/);
+  });
+
+  it("checks a working tree whose repository only GIT_DIR names", async () => {
+    repo.write({ ".npmrc": `registry=${registry.url}\n`, "package.json": {} });
+    repo.commit();
+    const elsewhere = mkdtempSync(join(tmpdir(), "latest-or-bust-git-"));
+    try {
+      const gitDir = join(elsewhere, "repository");
+      renameSync(join(repo.root, ".git"), gitDir);
+      repo.write({ "package.json": { dependencies: { foo: "1.0.0" } } });
+      const run = await cli(repo.root, ["HEAD"], { GIT_DIR: gitDir });
+      assert.equal(run.code, 1);
+      assert.match(run.stderr, /\n {2}package\.json {2}foo {2}1\.0\.0 → 1\.1\.0\n/);
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
   });
 
   it("names the section of a dependency that's in more than one", async () => {

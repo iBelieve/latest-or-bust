@@ -799,6 +799,16 @@ describe("check", () => {
       ]);
     });
 
+    it("checks the package in the folder above when it's a workspace package", async () => {
+      webProject({
+        "web/pnpm-workspace.yaml": 'minimumReleaseAge: 1440\npackages: [".", ".."]\n',
+        "package.json": {},
+      });
+      const base = repo.commit();
+      repo.write({ "package.json": { dependencies: { foo: "1.1.0" } } });
+      assert.deepEqual(outdated(await runInWeb(base)), ["../package.json foo 1.1.0 → 1.2.0"]);
+    });
+
     it("follows a version file linked to the one at the top", async () => {
       webProject({});
       rmSync(join(repo.root, "web/.nvmrc"));
