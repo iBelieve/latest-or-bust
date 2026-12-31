@@ -37,7 +37,7 @@
     "prepack": "pnpm run build",
     "typecheck": "tsc -p .",
     "lint": "oxlint",
-    "fallow": "fallow dead-code && fallow dupes --fail-on-issues",
+    "fallow": "fallow dead-code && fallow architecture && fallow duplication --fail-on-findings",
     "test": "node --test 'test/*.test.ts'",
     "test:coverage": "rm -rf coverage && NODE_V8_COVERAGE=coverage node --test 'test/*.test.ts'",
     "health": "fallow health --complexity --coverage-gaps --coverage coverage",
@@ -54,7 +54,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
-    "fallow": "3.59.1",
+    "fallow": "4.1.0",
     "fast-check": "5.0.1",
     "oxlint": "1.100.0",
     "prettier": "3.10.3",

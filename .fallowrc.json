@@ -1,9 +1,27 @@
 {
   "$schema": "./node_modules/fallow/schema.json",
   "rules": {
-    "unused-dev-dependencies": "error",
-    "unused-optional-dependencies": "error",
+    "unused-dev-dependency": "error",
+    "unused-optional-dependency": "error",
     "coverage-gaps": "error",
-    "require-suppression-reason": "error"
+    "missing-suppression-reason": "error",
+    "duplicate-export": "error",
+    "dynamic-segment-name-conflict": "error",
+    "high-cognitive-complexity": "error",
+    "high-crap-score": "error",
+    "high-cyclomatic-complexity": "error",
+    "misconfigured-dependency-override": "error",
+    "route-collision": "error",
+    "unresolved-catalog-reference": "error",
+    "unresolved-import": "error",
+    "unused-class-member": "error",
+    "unused-enum-member": "error",
+    "unused-file": "error"
+  },
+  "duplication": {
+    "mode": "exact",
+    "ignoreSymlinks": false,
+    "tests": { "ignore": false },
+    "ignore": ["**/*.test.*"]
   }
 }
