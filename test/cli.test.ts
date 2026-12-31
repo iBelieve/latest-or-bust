@@ -172,6 +172,22 @@ describe("latest-or-bust", () => {
     assert.match(run.stderr, /exempt it in latest-or-bust\.json with the reason why/);
   });
 
+  it("checks the project in the subfolder it's run in", async () => {
+    const files = { "web/.npmrc": `registry=${registry.url}\n`, "web/package-lock.json": "{}\n" };
+    repo.write({ ...files, "web/package.json": {}, "web/src/index.js": "" });
+    repo.commit();
+    repo.write({ "web/package.json": { dependencies: { foo: "1.0.0" } } });
+    for (const folder of ["web", "web/src"]) {
+      const run = await cli(join(repo.root, folder), ["HEAD"]);
+      assert.equal(run.code, 1);
+      assert.match(run.stdout, /changed in web since HEAD \([0-9a-f]{40}\)\npackage\.json: foo\n/);
+      assert.match(run.stderr, /\n {2}package\.json {2}foo {2}1\.0\.0 → 1\.1\.0\n/);
+    }
+    const top = await cli(repo.root, ["HEAD"]);
+    assert.equal(top.code, 1);
+    assert.match(top.stderr, /run latest-or-bust in the folder of the project to check/);
+  });
+
   it("names the section of a dependency that's in more than one", async () => {
     repo.write({ "package.json": {} });
     repo.commit();

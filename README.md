@@ -37,6 +37,29 @@ It compares the working tree with the base revision, which defaults to where `HE
 `origin`'s default branch (`origin/HEAD`, else `origin/main` or `origin/master`). It exits with 1 if
 a dependency added or changed since then isn't the newest release, and 0 otherwise.
 
+### In a subfolder of a repository
+
+It checks the project it's run in, which doesn't have to be at the top of the repository. For a
+website in `web/`, beside apps in other languages, run it there:
+
+```sh
+cd web && npx latest-or-bust
+```
+
+In a workflow, set the step's `working-directory: web`.
+
+The project's root is the nearest folder, from the one it's run in up to the top of the repository,
+with a `package.json` or a `pnpm-workspace.yaml`. If that's a package of a workspace above it, the
+root is the workspace's, so running it in a package checks the whole workspace. What's
+"at the root" below is in that folder: `package.json`, the lockfile, `.node-version` and `.nvmrc`,
+and `latest-or-bust.json` are never read from a folder above it. (Registry and cooldown settings can
+be: without an `.npmrc` or `pnpm-workspace.yaml` in the project, npm-check-updates uses the nearest
+one above.) Files are reported relative to the root. A repository with several projects needs a run
+in each.
+
+A commit that moves a project to another folder adds every one of its dependencies there, so they
+all have to be the newest release (or exempt).
+
 ### In GitHub Actions
 
 Run it with no arguments in a workflow that runs on pull requests, and it works out what to compare
@@ -162,7 +185,7 @@ named (`engines`, which is a range of the versions a package supports, `devEngin
 ## Holding a dependency back
 
 To keep a dependency on an older version on purpose, exempt it in `latest-or-bust.json` at the
-repository root, with the reason why. Every exemption needs a reason, and applies in every package
+project's root, with the reason why. Every exemption needs a reason, and applies in every package
 and catalog:
 
 ```json

@@ -39,7 +39,7 @@ function ncuCli(): string {
 }
 
 export interface NcuOptions {
-  /** The repository root, where npm-check-updates runs. */
+  /** The project's root, where npm-check-updates runs. */
   root: string;
   /** The project's package manager, whose registry and cooldown settings npm-check-updates reads. */
   packageManager: PackageManager;

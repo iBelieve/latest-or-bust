@@ -19,6 +19,8 @@ import {
   manifestCatalogSpecs,
   manifestSpecs,
   matchWorkspaces,
+  parsing,
+  PNPM_WORKSPACE,
   workspacePatterns,
   type Section,
   type Specs,
@@ -47,7 +49,6 @@ import { defaultCooldownConfig } from "./pnpm.ts";
 
 const byName = (a: { name: string }, b: { name: string }): number => (a.name < b.name ? -1 : 1);
 
-const PNPM_WORKSPACE = "pnpm-workspace.yaml";
 const BUNFIG = "bunfig.toml";
 const YARNRC = ".yarnrc.yml";
 
@@ -134,19 +135,10 @@ export interface CheckResult {
 }
 
 interface CheckOptions {
-  /** The repository root. */
+  /** The project's root: the top of the repository, or a subfolder of it. */
   root: string;
   /** The commit to compare the working tree with. */
   base: string;
-}
-
-/** Runs `parse`, naming the file and revision if it isn't valid. */
-function parsing<T>(where: string, parse: () => T): T {
-  try {
-    return parse();
-  } catch (error) {
-    throw new Error(`Can't parse ${where}`, { cause: error });
-  }
 }
 
 /**
@@ -456,9 +448,9 @@ export async function check(options: CheckOptions): Promise<CheckResult> {
     previousWorkspace === undefined &&
     before("package.json") === undefined
   ) {
-    // Otherwise a project in a subdirectory would pass without a check.
+    // Otherwise a project in a subfolder would pass without a check.
     throw new Error(
-      `There's no package.json or ${PNPM_WORKSPACE} at the repository root (${root}), or at ${base}: latest-or-bust checks the project there`,
+      `There's no package.json or ${PNPM_WORKSPACE} in ${root}, now or at ${base}: run latest-or-bust in the folder of the project to check`,
     );
   }
   const present = new Set(MARKER_FILES.filter((file) => existsSync(join(root, file))));

@@ -1,5 +1,7 @@
-// The git side: the repository root, the base revision to compare with, and
-// files at that revision or in the working tree.
+// The git side: the working tree, the base revision to compare with, and files
+// at that revision or in the working tree. `root` is the project's root, which
+// may be a subfolder of the repository, and paths are relative to it: git runs
+// there, and takes them (and gives them back) that way.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -17,11 +19,13 @@ function tryGit(cwd: string, args: string[]): string | undefined {
   return result.status === 0 ? result.stdout.trim() : undefined;
 }
 
-/** The top of the working tree that `cwd` is in. */
-export function repositoryRoot(cwd: string): string {
-  const root = tryGit(cwd, ["rev-parse", "--show-toplevel"]);
-  if (root === undefined) throw new Error(`${cwd} isn't in a git repository`);
-  return root;
+/** The top of the working tree that `cwd` is in, and `cwd` relative to it ("." for the top), with forward slashes. */
+export function workingTree(cwd: string): { top: string; folder: string } {
+  const top = tryGit(cwd, ["rev-parse", "--show-toplevel"]);
+  if (top === undefined) throw new Error(`${cwd} isn't in a git repository`);
+  // "web/src/", or nothing at the top.
+  const prefix = tryGit(cwd, ["rev-parse", "--show-prefix"]) ?? "";
+  return { top, folder: prefix === "" ? "." : prefix.replace(/\/$/, "") };
 }
 
 /** Resolves `revision` to a commit, or fails: an unknown base must not make every dependency look new. */
@@ -88,30 +92,34 @@ export function ensureCommit(root: string, commit: string): void {
 
 /** A file's contents at `commit`, or undefined if it didn't exist there. */
 export function atRevision(root: string, commit: string, path: string): string | undefined {
-  if (tryGit(root, ["cat-file", "-e", `${commit}:${path}`]) === undefined) return undefined;
-  return git(root, ["show", `${commit}:${path}`]);
+  // "./": relative to the root, where git runs, not to the top of the repository.
+  const file = `${commit}:./${path}`;
+  if (tryGit(root, ["cat-file", "-e", file]) === undefined) return undefined;
+  return git(root, ["show", file]);
 }
 
 /** The most symbolic links followed in a row, as Linux follows them. */
 const MAX_LINKS = 40;
 
 /**
- * A file's contents at `commit`, following symbolic links within the tree as
- * reading the working tree follows them (.nvmrc linked to .node-version,
- * say); undefined if there's no such file, or a link leads out of the tree
- * or round in a loop.
+ * A file's contents at `commit`, following symbolic links within the
+ * repository as reading the working tree follows them (.nvmrc linked to
+ * .node-version, or to the one at the top of the repository, say); undefined
+ * if there's no such file, or a link leads out of the repository or round in
+ * a loop.
  */
 export function resolvedAtRevision(root: string, commit: string, path: string): string | undefined {
   let target = path;
   for (let links = 0; links <= MAX_LINKS; links++) {
-    // "<mode> blob <object>\t<path>", or nothing if there's no such file.
+    // "<mode> blob <object>\t<path>", or nothing if there's no such file (an
+    // error if it's outside the repository).
     const entry = tryGit(root, ["ls-tree", commit, "--", target]) ?? "";
     const [, mode, object] = /^(\d+) blob ([0-9a-f]+)\t/.exec(entry) ?? [];
     if (mode === undefined || object === undefined) return undefined;
     const contents = git(root, ["cat-file", "blob", object]);
     if (mode !== "120000") return contents;
     target = posix.join(posix.dirname(target), contents);
-    if (posix.isAbsolute(contents) || target === ".." || target.startsWith("../")) return undefined;
+    if (posix.isAbsolute(contents)) return undefined;
   }
   return undefined;
 }
