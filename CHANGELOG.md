@@ -5,6 +5,10 @@ it's below 1.0, a minor version may change behaviour.
 
 ## Unreleased
 
+## 0.4.0
+
+Works for a project in a subfolder of its repository, by checking the folder it's run in.
+
 - Checks the project in the folder it's run in, rather than the one at the top of the repository, so
   it works for one in a subfolder, such as a website in `web/`: its `package.json`, workspace
   packages, lockfile, `.node-version`, `.nvmrc` and `latest-or-bust.json` are the ones in that
